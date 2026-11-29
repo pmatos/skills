@@ -46,14 +46,16 @@ to it: `render/`, `music/`, `<slug>.mp3` and `transcript.md`.
 
 - The turns are packed in order into requests of at most `chunk_max_chars`
   characters, which is 1,800 by default. The API's reliable limit is 2,000.
-- A new section starts a new request once the current one is at least 60% full.
+- Every section starts a new request, so an edit can only move request
+  boundaries inside its own section.
 - A turn that ends in an interruption (a dash or an ellipsis) stays in the
   same request as the reply that follows it.
 - A single turn longer than the limit is split at sentence ends. Keep turns
   short enough that this never happens.
 - Each request after the first sends the ids of up to 3 previous requests, so
-  that the voices and prosody carry over. If the API rejects this, rendering
-  continues without it and the state records that.
+  that the voices and prosody carry over. The API only accepts ids from the last
+  two hours, so older ids are not sent. If the API rejects the ids, the rest of
+  that run continues without them.
 - The cache key of each request is a hash of its text, its voice ids, the model,
   the output format, the settings, the language and the seed. Changing any of
   them renders that request again. Everything else is reused, even when an

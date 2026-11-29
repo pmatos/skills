@@ -110,10 +110,11 @@ listener would hear them.
 
 Run `check script.json` and fix every error it reports. Read its warnings too.
 
-- If `needs_approval` is `false`, continue without asking. The script is
-  within `auto_render_max_chars`, which is 14,000 by default (about 15 minutes).
-- If it is `true`, show the user the title, cast, estimated minutes, characters,
-  number of requests and the quota, if known. Then ask with `AskUserQuestion`:
+- If `needs_approval` is `false`, continue without asking. The characters still
+  to render are within `auto_render_max_chars`, which is 14,000 by default
+  (about 15 minutes). Cached requests do not count.
+- If it is `true`, show the user the title, cast, estimated minutes,
+  `characters_to_render`, `requests_to_render` and the quota, if known. Then ask with `AskUserQuestion`:
   render as it is, shorten it to the default length, or stop.
 
 Music is billed separately from speech characters and does not count toward the
@@ -123,16 +124,18 @@ limit.
 
 Run `all script.json`. It does three things:
 
-- It generates a short instrumental theme once per episode. A missing paid plan
-  or quota only drops the music and never fails the episode.
 - It renders the speech in requests of at most 1,800 characters, joined with
   request stitching.
+- It generates a short instrumental theme once per episode. Any music failure
+  only drops the music and never fails the episode.
 - It masters the episode to -16 LUFS and writes `<slug>.mp3` and
   `transcript.md`.
 
 Rendering can be resumed. Each request is cached by a hash of its text, voices
 and settings. If a run fails, fix the cause and run `all` again. Finished
-requests are reused and are not paid for twice.
+requests are reused and are not paid for twice. A paid request whose
+response is lost on the network is not retried automatically; run `all`
+again.
 
 ### 8. Deliver
 
@@ -144,9 +147,10 @@ show notes are.
 ## Revisions
 
 To change a line, a voice or the music, edit `script.json` and run `all`
-again. Only requests whose content changed are rendered again. A change in
-length can move later request boundaries within the same section, so run
-`check` first if you need to know the cost.
+again. Only requests whose content changed are rendered again. Every section
+starts a new request, so an edit only affects its own section. Run `check`
+first if you need to know the cost: `characters_to_render` counts only the
+requests that are not cached.
 
 To try other voices, run `voices --search "<quality>"` and set `voice_id` on
 that speaker. To change the default cast for every episode, edit the config; see
