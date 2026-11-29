@@ -63,6 +63,7 @@ GARMENT = [
     ("hoodie", "hoodie"),
     ("cardigan", "cardigan"),
     ("fleece", "fleece jacket"),
+    ("overshirt", "overshirt jacket"),
     ("blouse", "blouse"),
     ("shirt", "shirt"),
     ("sweatshirt", "sweatshirt"),
@@ -82,12 +83,14 @@ GARMENT = [
     ("trainers", "trainers"),
     ("sneakers", "trainers"),
     ("loafers", "loafers"),
+    ("slipper", "slippers"),
     ("ballet", "ballet flats"),
     ("flats", "flat shoes"),
     ("sandals", "sandals"),
     ("shoes", "shoes"),
     ("scarf", "scarf"),
     ("bag", "bag"),
+    ("bow tie", "bow tie"),
     ("tie", "tie"),
     ("watch", "watch"),
 ]
@@ -113,7 +116,16 @@ NO_OUTER = (
 NO_OTHER_OUTER = (
     "They wear no coat or jacket other than the products listed above: the outfit is shown indoors."
 )
-OUTER = {"blazer", "parka", "puffer jacket", "coat", "jacket", "fleece jacket"}
+OUTER = {
+    "blazer",
+    "parka",
+    "puffer jacket",
+    "coat",
+    "jacket",
+    "fleece jacket",
+    "overshirt jacket",
+    "suit",
+}
 
 
 class LookbookError(Exception):

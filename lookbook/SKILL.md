@@ -52,7 +52,7 @@ If the user names an existing project folder, read `lookbook.json` and the data 
 Otherwise ask, with `AskUserQuestion`, for anything that the user has not already said:
 
 - Who the outfits are for, the name to show in the dashboard, and whether that person agreed to their photos being used.
-- Clothing size and shoe size. Ask for the numeric size too if they know it, because brands differ.
+- Clothing size, trouser waist and length, and shoe size. Ask for the numeric size too if they know it, because brands differ.
 - The Zalando shop to use, for example `en.zalando.de` or `www.zalando.co.uk`, and the department.
 - Categories and how many outfits in each. The default is six each for Casual, Smart casual, Sporty and Festive.
 - Season, occasion and budget.
@@ -92,6 +92,7 @@ Follow `references/zalando.md`. In short:
 - Search in the browser, filtered to the person's size. Plain HTTP requests to Zalando pages get blocked.
 - Read each candidate's product page and check that the size is in stock.
 - Fetch product pages one at a time with a pause, or Zalando returns HTTP 429.
+- Record the price of the size to order. A card that says "From" shows the cheapest size.
 - Look at candidate images before you choose. Names and colour labels are unreliable.
 
 Add each chosen product to `data/items.tsv`, with the size to order and any caveat in `data/notes.json`. Run `images` to download the product photos.
@@ -110,13 +111,15 @@ Run `check` and fix every problem it lists.
 
 ### 6. Try-on photos
 
-Run `prompts`, then read one generated prompt in full to check it. Ask the consent question from the ground rules if it has not been asked this session. Then run:
+Run `prompts`, then read one generated prompt in full to check it. Look at all the product sheets together in one montage, and replace any close-up or lifestyle photo with a plainer product image. Ask the consent question from the ground rules if it has not been asked this session.
+
+Run one outfit first and review it, so that a problem with the base photos shows up before the whole batch. Then run the rest:
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/scripts/lookbook.py" tryon <dir> --parallel 4
 ```
 
-Each job takes a few minutes, so run it in the background. Each job sends exactly three images to Codex: the base photo, the face crop and the product sheet. Codex's image tool accepts only a few reference images, and extra images get dropped or merged unpredictably.
+Each job takes a few minutes, so run it in the background. If the run stops, for example at a shell time limit, start it again: `tryon` skips jobs that are done. Each job sends exactly three images to Codex: the base photo, the face crop and the product sheet. Codex's image tool accepts only a few reference images, and extra images get dropped or merged unpredictably.
 
 Then review every image, following `references/tryon.md`. Check the face at crop scale, the colours, the fit and every rule, and look for extra clothes that should not be there. For a bad image, make the `styling` text in `outfits.json` more precise, then run `reject`, `prompts` and `tryon` for that job again. Never accept a result where the face differs from the person.
 

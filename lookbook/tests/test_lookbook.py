@@ -85,6 +85,9 @@ def test_garment_words():
     assert lb.garment("Silk blend micro-pattern tie") == "tie"
     assert lb.garment("Suede booties") == "ankle boots"
     assert lb.garment("Tie-dye T-shirt") == "shirt"
+    assert lb.garment("Silk bow tie") == "bow tie"
+    assert lb.garment("Solid wool overshirt") == "overshirt jacket"
+    assert lb.garment("Paxton velvet slipper") == "slippers"
     assert lb.garment("Steel analogue watch") == "watch"
 
 
@@ -283,6 +286,15 @@ def test_outfit_with_its_own_jacket_keeps_it(project):
     p = lb.Project(project)
     own = {**p.outfits[0], "items": [4, 2]}
     text = lb.edit_prompt(p, own, "front", project / "x.png")
+    assert lb.NO_OTHER_OUTER in text and lb.NO_OUTER not in text
+
+
+def test_suit_counts_as_its_own_jacket(project):
+    with open(project / "data/items.tsv", "a") as f:
+        f.write("\t".join(["6", "Delta", "Wool suit", "navy", "299", "slug-6.html", ""]) + "\n")
+    p = lb.Project(project)
+    suit = {**p.outfits[0], "items": [6, 2]}
+    text = lb.edit_prompt(p, suit, "front", project / "x.png")
     assert lb.NO_OTHER_OUTER in text and lb.NO_OUTER not in text
 
 
