@@ -479,7 +479,7 @@ What it does:
 - Writes an outline, then a conversational `script.json` with distinct personas, interruptions, disagreement and sparse Eleven v4 audio tags. A fresh-context critic reviews the script against a checklist before any audio is made.
 - Validates the script and estimates its size. It asks before rendering only when the script is longer than the configured limit, which is about 15 minutes by default.
 - Renders the speech with ElevenLabs Text to Dialogue (Eleven v4) in stitched requests, adds a generated intro and outro theme, and masters the episode to -16 LUFS. It also writes a transcript and show notes.
-- Caches each request by content hash, so re-runs and edits only pay for what changed.
+- Caches each request by content hash, and starts a new request at every section, so re-runs and edits only pay for what changed.
 
 Trigger phrases: `make a podcast about ...`, `turn this article into a podcast`, `audio overview`.
 

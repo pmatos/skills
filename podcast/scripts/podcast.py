@@ -16,15 +16,18 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +38,8 @@ API_BASE = "https://api.elevenlabs.io"
 ROLES = ("host", "cohost", "guest")
 CHARS_PER_MINUTE = 900
 INTERRUPTION_ENDINGS = ("-", "—", "–", "...", "…")
+# ElevenLabs accepts previous_request_ids only for requests made in the last two hours.
+STITCH_MAX_AGE_S = 2 * 3600 - 600
 
 DEFAULTS: dict = {
     "model_id": "eleven_v4",
@@ -133,10 +138,15 @@ def warn(msg: str) -> None:
 
 
 class ApiError(PodcastError):
-    def __init__(self, status: int, message: str, path: str):
+    def __init__(self, status: int, message: str, path: str, code: str = ""):
         super().__init__(f"ElevenLabs {path} failed with HTTP {status}: {message}")
         self.status = status
         self.message = message
+        self.code = code
+
+
+class ResponseLost(Exception):
+    """The server answered, but the body could not be read in full."""
 
 
 @dataclass
@@ -158,13 +168,33 @@ def _error_message(raw: bytes) -> str:
     return str(detail)
 
 
+def _error_code(raw: bytes) -> str:
+    try:
+        detail = json.loads(raw).get("detail")
+    except (json.JSONDecodeError, UnicodeDecodeError, AttributeError):
+        return ""
+    return str(detail.get("status") or "") if isinstance(detail, dict) else ""
+
+
 def urllib_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float):
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, {k.lower(): v for k, v in resp.headers.items()}, resp.read()
+            status, rheaders = resp.status, {k.lower(): v for k, v in resp.headers.items()}
+            try:
+                return status, rheaders, resp.read()
+            except (http.client.HTTPException, OSError) as e:
+                raise ResponseLost(
+                    f"the connection dropped while reading the response ({e})"
+                ) from e
     except urllib.error.HTTPError as e:
         return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, e.read()
+
+
+def never_sent(e: BaseException) -> bool:
+    """True when the request cannot have reached the server, so a retry cannot bill twice."""
+    reason = e.reason if isinstance(e, urllib.error.URLError) else e
+    return isinstance(reason, (socket.gaierror, ConnectionRefusedError))
 
 
 class Client:
@@ -175,8 +205,19 @@ class Client:
         self.sleep = sleep
 
     def call(
-        self, method, path, *, query=None, json_body=None, accept="application/json", timeout=300.0
+        self,
+        method,
+        path,
+        *,
+        query=None,
+        json_body=None,
+        accept="application/json",
+        timeout=300.0,
+        idempotent=None,
     ) -> Response:
+        """Billed POSTs are not idempotent: once sent, a network error is not retried."""
+        if idempotent is None:
+            idempotent = method == "GET"
         url = API_BASE + path
         if query:
             url += "?" + urllib.parse.urlencode(query, doseq=True)
@@ -188,16 +229,23 @@ class Client:
         for attempt in range(self.retries + 1):
             try:
                 status, rheaders, raw = self.transport(method, url, headers, body, timeout)
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                if attempt < self.retries:
+            except (OSError, http.client.HTTPException, ResponseLost) as e:
+                if attempt < self.retries and (idempotent or never_sent(e)):
                     self._backoff(attempt, None)
                     continue
-                raise PodcastError(f"network error calling ElevenLabs {path}: {e}") from e
+                hint = (
+                    ""
+                    if idempotent or never_sent(e)
+                    else ". It was not retried, because the server may already have charged"
+                    " for it. Run the command again: finished requests are cached"
+                )
+                raise PodcastError(f"network error calling ElevenLabs {path}: {e}{hint}") from e
             if (status == 429 or status >= 500) and attempt < self.retries:
                 self._backoff(attempt, rheaders.get("retry-after"))
                 continue
             if status >= 400:
-                raise ApiError(status, _error_message(raw).replace(self._key, "***"), path)
+                message = _error_message(raw).replace(self._key, "***")
+                raise ApiError(status, message, path, _error_code(raw))
             return Response(raw, rheaders)
         raise PodcastError(f"ElevenLabs {path}: retries exhausted")
 
@@ -353,28 +401,29 @@ def validate(ep: Episode, cfg: dict) -> None:
 # --------------------------------------------------------------------------- chunking
 
 
+SENTENCE_RE = re.compile(r".+?(?:[.!?…]+(?:\s+|$)|[。！？]+\s*|$)", re.S)
+
+
 def split_long_text(text: str, limit: int) -> list[str]:
     """Split one long turn at sentence ends, then at spaces, so each part fits."""
-    sentences = re.split(r"(?<=[.!?…])\s+", text)
     parts: list[str] = []
     cur = ""
-    for s in sentences:
-        while len(s) > limit:
+    for s in SENTENCE_RE.findall(text):
+        while len(s.strip()) > limit:
             cut = s.rfind(" ", 0, limit)
             cut = cut if cut > 0 else limit
-            if cur:
-                parts.append(cur)
+            if cur.strip():
+                parts.append(cur.strip())
                 cur = ""
             parts.append(s[:cut].strip())
-            s = s[cut:].strip()
-        candidate = f"{cur} {s}".strip()
-        if len(candidate) > limit and cur:
-            parts.append(cur)
+            s = s[cut:].lstrip()
+        if len((cur + s).strip()) > limit and cur.strip():
+            parts.append(cur.strip())
             cur = s
         else:
-            cur = candidate
-    if cur:
-        parts.append(cur)
+            cur += s
+    if cur.strip():
+        parts.append(cur.strip())
     return parts
 
 
@@ -395,22 +444,23 @@ def plan_chunks(ep: Episode, cfg: dict) -> list[Chunk]:
     cur: list[Turn] = []
     size = 0
 
-    def close():
+    def close(keep_interruptions: bool):
         nonlocal cur, size
         carry: list[Turn] = []
         # Keep an interrupted line together with the reply that cuts it off.
-        while len(cur) > 1 and ends_in_interruption(cur[-1].text):
+        while keep_interruptions and len(cur) > 1 and ends_in_interruption(cur[-1].text):
             carry.insert(0, cur.pop())
         groups.append(cur)
         cur = carry
         size = sum(len(x.text) for x in cur)
 
+    # Every section starts a new request, so an edit only moves boundaries in its own section.
     for t in turns:
         new_section = bool(cur) and t.section != cur[-1].section
-        if cur and (size + len(t.text) > limit or (new_section and size >= 0.6 * limit)):
-            close()
+        if cur and (size + len(t.text) > limit or new_section):
+            close(keep_interruptions=not new_section)
             if cur and size + len(t.text) > limit:
-                groups.append(cur)
+                groups[-1].extend(cur)
                 cur, size = [], 0
         cur.append(t)
         size += len(t.text)
@@ -473,6 +523,9 @@ def check_report(ep: Episode, cfg: dict, client: Client | None) -> dict:
     if ep.errors:
         return report
     chunks = plan_chunks(ep, cfg)
+    state = load_state(ep)
+    pending = [c for c in chunks if not is_rendered(ep, c, cfg, state)]
+    to_render = sum(c.chars for c in pending)
     limit = int(cfg["auto_render_max_chars"])
     words = {k: 0 for k in ep.speakers}
     for t in ep.turns:
@@ -497,16 +550,18 @@ def check_report(ep: Episode, cfg: dict, client: Client | None) -> dict:
             "estimated_minutes": round(ep.chars / CHARS_PER_MINUTE, 1),
             "requests": len(chunks),
             "largest_request_chars": max(c.chars for c in chunks),
+            "requests_to_render": len(pending),
+            "characters_to_render": to_render,
             "music": "intro/outro theme (billed separately)" if music else "none",
             "auto_render_max_chars": limit,
-            "needs_approval": ep.chars > limit,
+            "needs_approval": to_render > limit,
             "quota": quota(client),
         }
     )
     q = report["quota"]
-    if q.get("available") and q["remaining"] < ep.chars:
+    if q.get("available") and q["remaining"] < to_render:
         report["errors"].append(
-            f"only {q['remaining']} characters left this period; the script needs {ep.chars}"
+            f"only {q['remaining']} characters left this period; rendering needs {to_render}"
         )
     return report
 
@@ -520,9 +575,10 @@ def state_path(ep: Episode) -> Path:
 
 def load_state(ep: Episode) -> dict:
     p = state_path(ep)
-    if p.exists():
-        return json.loads(p.read_text(encoding="utf-8"))
-    return {"chunks": {}, "stitching_disabled": False}
+    state = json.loads(p.read_text(encoding="utf-8")) if p.exists() else {}
+    state.setdefault("chunks", {})
+    state.pop("stitching_disabled", None)
+    return state
 
 
 def save_state(ep: Episode, state: dict) -> None:
@@ -538,6 +594,19 @@ def chunk_file(ep: Episode, c: Chunk, cfg: dict) -> Path:
     return ep.dir / "render" / f"chunk-{c.hash[:16]}.{ext}"
 
 
+def is_rendered(ep: Episode, c: Chunk, cfg: dict, state: dict) -> bool:
+    return c.hash in state["chunks"] and chunk_file(ep, c, cfg).exists()
+
+
+def raw_input_args(output_format: str) -> list[str]:
+    """PCM, u-law and A-law come back headerless, so ffmpeg must be told how to read them."""
+    codec, _, rest = output_format.partition("_")
+    fmt = {"pcm": "s16le", "ulaw": "mulaw", "alaw": "alaw"}.get(codec)
+    if not fmt:
+        return []
+    return ["-f", fmt, "-ar", rest.split("_")[0] or "8000", "-ac", "1"]
+
+
 def atomic_write(path: Path, data: bytes) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".part")
@@ -549,14 +618,18 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
     chunks = plan_chunks(ep, cfg)
     state = load_state(ep)
     request_ids: list[str] = []
+    stitch = bool(cfg.get("stitching", True))
     charged = rendered = reused = 0
     for c in chunks:
         out = chunk_file(ep, c, cfg)
         entry = state["chunks"].get(c.hash)
         if entry and out.exists():
             reused += 1
-            if entry.get("request_id"):
+            age = time.time() - float(entry.get("rendered_at") or 0)
+            if entry.get("request_id") and age < STITCH_MAX_AGE_S:
                 request_ids.append(entry["request_id"])
+            else:
+                request_ids.clear()
             continue
         body = {"inputs": c.inputs, "model_id": cfg["model_id"], "language_code": ep.language}
         if cfg.get("settings"):
@@ -564,7 +637,6 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
         seed = chunk_seed(ep, c.inputs)
         if seed is not None:
             body["seed"] = seed
-        stitch = cfg.get("stitching", True) and not state.get("stitching_disabled")
         if stitch and request_ids:
             body["previous_request_ids"] = request_ids[-3:]
         log(f"rendering request {c.index + 1}/{len(chunks)} ({c.chars} chars)")
@@ -576,7 +648,7 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
         except ApiError as e:
             if "previous_request_ids" in body and e.status in (400, 422):
                 log(f"request stitching rejected ({e.message}); continuing without it")
-                state["stitching_disabled"] = True
+                stitch = False
                 del body["previous_request_ids"]
                 resp = client.call(
                     "POST", "/v1/text-to-dialogue", query=query, json_body=body, accept="audio/*"
@@ -595,6 +667,7 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
             "request_id": rid,
             "characters": c.chars,
             "character_cost": cost,
+            "rendered_at": int(time.time()),
         }
         save_state(ep, state)
         if rid:
@@ -606,7 +679,7 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
         "rendered": rendered,
         "reused": reused,
         "characters_charged": charged,
-        "stitching": not state.get("stitching_disabled"),
+        "stitching": stitch,
     }
 
 
@@ -614,11 +687,18 @@ def render(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
 
 
 def music_spec(ep: Episode, cfg: dict) -> dict | None:
-    m = cfg.get("music") or {}
-    over = ep.data.get("music", {})
-    if over is False or not m.get("enabled", True):
+    m = cfg.get("music")
+    over = ep.data.get("music")
+    if not isinstance(m, dict) or over is False:
         return None
-    spec = deep_merge(m, over if isinstance(over, dict) else {})
+    over = over if isinstance(over, dict) else {}
+    spec = deep_merge(m, over)
+    if not spec.get("enabled", True):
+        return None
+    if spec.get("file"):
+        # A relative file is relative to the file that names it: script.json or the config.
+        base = ep.dir if over.get("file") else config_path().parent
+        spec["file"] = str(base / Path(str(spec["file"])).expanduser())
     spec["length_ms"] = max(int(spec["intro_ms"]), int(spec["outro_ms"])) + 3000
     return spec
 
@@ -628,10 +708,38 @@ def music_file(ep: Episode, spec: dict) -> Path:
     return ep.dir / "music" / f"theme-{hashlib.sha256(key.encode()).hexdigest()[:10]}.mp3"
 
 
+NO_MUSIC_CODES = {
+    "missing_permissions",
+    "paid_plan_required",
+    "payment_required",
+    "quota_exceeded",
+    "subscription_required",
+}
+NO_MUSIC_WORDS = re.compile(r"\b(paid plan|subscription|quota|upgrade)\b", re.IGNORECASE)
+
+
 def music_unavailable(e: ApiError) -> bool:
     """True for errors that mean this account cannot make music now, not a bad request."""
-    words = ("paid", "plan", "quota", "subscription")
-    return e.status in (401, 402, 403, 429) or any(w in e.message.lower() for w in words)
+    if e.status == 402 or e.code in NO_MUSIC_CODES or missing_permission(e):
+        return True
+    return e.status in (401, 403) and bool(NO_MUSIC_WORDS.search(e.message))
+
+
+def existing_theme(ep: Episode, cfg: dict, log=print) -> Path | None:
+    """The theme master would use, without generating one."""
+    spec = music_spec(ep, cfg)
+    if spec is None:
+        return None
+    if spec.get("file"):
+        p = Path(spec["file"])
+        if not p.exists():
+            raise PodcastError(f"music file not found: {p}")
+        return p
+    out = music_file(ep, spec)
+    if not out.exists():
+        log("warning: no theme has been generated yet; run music first, or master without it")
+        return None
+    return out
 
 
 def make_music(ep: Episode, cfg: dict, client: Client, log=print) -> Path | None:
@@ -640,10 +748,7 @@ def make_music(ep: Episode, cfg: dict, client: Client, log=print) -> Path | None
     if spec is None:
         return None
     if spec.get("file"):
-        p = Path(spec["file"]).expanduser()
-        if not p.exists():
-            raise PodcastError(f"music file not found: {p}")
-        return p
+        return existing_theme(ep, cfg, log)
     out = music_file(ep, spec)
     if out.exists():
         return out
@@ -667,6 +772,8 @@ def make_music(ep: Episode, cfg: dict, client: Client, log=print) -> Path | None
             raise
         log(f"warning: music generation failed ({e.message}); the episode will have no music")
         return None
+    if not resp.body:
+        raise PodcastError("music generation returned no audio")
     atomic_write(out, resp.body)
     return out
 
@@ -705,17 +812,18 @@ def duration(path: Path) -> float:
 NORM = "aresample=44100,aformat=sample_fmts=fltp:channel_layouts=stereo"
 
 
-def concat_voice(files: list[Path], gap_ms: int, out: Path) -> None:
+def concat_voice(files: list[Path], gap_ms: int, out: Path, input_args: list[str]) -> None:
     args: list[str] = []
     for f in files:
-        args += ["-i", str(f)]
+        args += [*input_args, "-i", str(f)]
     parts = []
     for i in range(len(files)):
         pad = f",apad=pad_dur={gap_ms / 1000}" if i < len(files) - 1 else ""
         parts.append(f"[{i}:a]{NORM}{pad}[v{i}]")
     joined = "".join(f"[v{i}]" for i in range(len(files)))
     graph = ";".join(parts) + f";{joined}concat=n={len(files)}:v=0:a=1[out]"
-    run_ffmpeg([*args, "-filter_complex", graph, "-map", "[out]", "-c:a", "pcm_s16le", str(out)])
+    # Float intermediates keep peaks above full scale for loudnorm instead of clipping them.
+    run_ffmpeg([*args, "-filter_complex", graph, "-map", "[out]", "-c:a", "pcm_f32le", str(out)])
 
 
 def mix_music(voice: Path, theme: Path, spec: dict, out: Path) -> None:
@@ -744,7 +852,7 @@ def mix_music(voice: Path, theme: Path, spec: dict, out: Path) -> None:
             "-map",
             "[out]",
             "-c:a",
-            "pcm_s16le",
+            "pcm_f32le",
             str(out),
         ]
     )
@@ -806,7 +914,12 @@ def write_transcript(ep: Episode) -> Path:
 
 
 def slugify(text: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:60] or "episode"
+    """Strip accents from Latin letters and keep the letters of other scripts."""
+    chars = []
+    for ch in text.lower():
+        base = unicodedata.normalize("NFKD", ch)[:1]
+        chars.append(base if base.isascii() and base.isalnum() else ch)
+    return re.sub(r"[\W_]+", "-", "".join(chars)).strip("-")[:60] or "episode"
 
 
 def master(ep: Episode, cfg: dict, theme: Path | None, log=print) -> dict:
@@ -815,16 +928,15 @@ def master(ep: Episode, cfg: dict, theme: Path | None, log=print) -> dict:
     state = load_state(ep)
     files = []
     for c in chunks:
-        f = chunk_file(ep, c, cfg)
-        if c.hash not in state["chunks"] or not f.exists():
+        if not is_rendered(ep, c, cfg, state):
             raise PodcastError(f"request {c.index + 1} has not been rendered; run render first")
-        files.append(f)
+        files.append(chunk_file(ep, c, cfg))
     spec = music_spec(ep, cfg) if theme else None
     out = ep.dir / f"{slugify(ep.title)}.mp3"
     with tempfile.TemporaryDirectory(dir=ep.dir) as tmp:
         voice = Path(tmp) / "voice.wav"
         log(f"joining {len(files)} requests")
-        concat_voice(files, int(cfg["gap_ms"]), voice)
+        concat_voice(files, int(cfg["gap_ms"]), voice, raw_input_args(str(cfg["output_format"])))
         mixed = voice
         if theme and spec:
             log("mixing intro and outro music")
@@ -886,18 +998,37 @@ def doctor(cfg: dict) -> dict:
     return report
 
 
-def list_voices(cfg: dict, search: str | None, language: str | None, voice_type: str | None):
-    key, _ = resolve_api_key(cfg)
-    query: dict = {"page_size": 50}
+def speaks(voice: dict, language: str) -> bool:
+    labels = voice.get("labels") or {}
+    langs = {str(labels.get("language") or "").lower()}
+    langs |= {str(x.get("language") or "").lower() for x in voice.get("verified_languages") or []}
+    return language.lower() in langs
+
+
+def list_voices(
+    cfg: dict,
+    search: str | None,
+    language: str | None,
+    voice_type: str | None,
+    client: Client | None = None,
+):
+    client = client or Client(resolve_api_key(cfg)[0])
+    query: dict = {"page_size": 100}
     if search:
         query["search"] = search
-    if language:
-        query["language"] = language
     if voice_type:
         query["voice_type"] = voice_type
-    data = Client(key).json("GET", "/v2/voices", query=query)
+    voices = client.json("GET", "/v2/voices", query=query).get("voices", [])
+    # /v2/voices has no language filter, so filter on the voices' language labels here.
+    if language:
+        voices = [v for v in voices if speaks(v, language)]
+        if not voices:
+            return [
+                f"no voices on this page are labelled '{language}'. Multilingual voices, "
+                "including the default cast, can still speak it; try --search with an accent."
+            ]
     rows = []
-    for v in data.get("voices", []):
+    for v in voices:
         labels = v.get("labels") or {}
         desc = ", ".join(
             str(labels[k])
@@ -916,6 +1047,19 @@ def masked_config(cfg: dict) -> dict:
     if out.get("api_key"):
         out["api_key"] = "***"
     return out
+
+
+def run_all(ep: Episode, cfg: dict, client: Client, log=print) -> dict:
+    """Speech first, so a music failure never costs the episode; the music is optional."""
+    result: dict = {"render": render(ep, cfg, client, log)}
+    try:
+        theme = make_music(ep, cfg, client, log)
+    except PodcastError as e:
+        log(f"warning: {e}; the episode will have no music")
+        theme = None
+    result["music"] = str(theme) if theme else None
+    result["master"] = master(ep, cfg, theme, log)
+    return result
 
 
 def client_or_none(cfg: dict) -> Client | None:
@@ -968,22 +1112,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1 if report["errors"] else 0
         if ep.errors:
             raise PodcastError("script has errors; run check:\n  " + "\n  ".join(ep.errors))
-        client = Client(resolve_api_key(cfg)[0])
-        result: dict = {}
-        if args.cmd in ("music", "all"):
-            theme = make_music(ep, cfg, client)
-            result["music"] = str(theme) if theme else None
-        if args.cmd in ("render", "all"):
-            result["render"] = render(ep, cfg, client)
-        if args.cmd in ("master", "all"):
-            spec = music_spec(ep, cfg)
-            theme = None
-            if spec:
-                candidate = (
-                    Path(spec["file"]).expanduser() if spec.get("file") else music_file(ep, spec)
-                )
-                theme = candidate if candidate.exists() else None
-            result["master"] = master(ep, cfg, theme)
+        if args.cmd == "master":
+            result = {"master": master(ep, cfg, existing_theme(ep, cfg))}
+        else:
+            client = Client(resolve_api_key(cfg)[0])
+            if args.cmd == "music":
+                theme = make_music(ep, cfg, client)
+                result = {"music": str(theme) if theme else None}
+            elif args.cmd == "render":
+                result = {"render": render(ep, cfg, client)}
+            else:
+                result = run_all(ep, cfg, client)
         print(json.dumps(result, indent=2))
         return 0
     except PodcastError as e:

@@ -57,7 +57,8 @@ music.
   14,000 characters is about 15 minutes.
 - **`music.prompt`**: the theme for every episode. A per-episode `music.prompt`
   in `script.json` overrides it. Set `music.file` to reuse one theme for the
-  whole show and skip music generation.
+  whole show and skip music generation. A relative path is resolved against the
+  folder of the file that sets it. Set `"music": false` to turn music off.
 - **`output_format`**: `mp3_44100_192` needs the Creator tier or higher, and
   PCM at 44.1 kHz needs Pro. The final MP3 is always re-encoded after
   mastering, so the default is enough.

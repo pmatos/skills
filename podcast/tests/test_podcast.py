@@ -1,8 +1,10 @@
+import http.client
 import importlib.util
 import json
 import shutil
 import subprocess
 import sys
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -215,18 +217,65 @@ def test_interruption_stays_with_its_reply(tmp_path):
     assert [t.text for t in chunks[1].turns] == [cut, reply]
 
 
-def test_new_section_starts_new_chunk_when_full_enough(tmp_path):
-    p = script(tmp_path)
+def sectioned(tmp_path, sections, **extra):
+    p = script(tmp_path, **extra)
     data = json.loads(p.read_text())
-    data["sections"] = [
-        {"title": "One", "turns": long_turns(4, size=300)},
-        {"title": "Two", "turns": long_turns(2, size=100)},
-    ]
+    data["sections"] = [{"title": f"S{i}", "turns": t} for i, t in enumerate(sections)]
     p.write_text(json.dumps(data))
-    ep = pc.load_episode(p, cfg())
-    chunks = pc.plan_chunks(ep, cfg())
-    assert {t.section for t in chunks[0].turns} == {0}
-    assert {t.section for t in chunks[1].turns} == {1}
+    return p
+
+
+def test_every_section_starts_a_new_chunk(tmp_path):
+    p = sectioned(tmp_path, [long_turns(2, size=100), long_turns(2, size=100)])
+    chunks = pc.plan_chunks(pc.load_episode(p, cfg()), cfg())
+    assert [{t.section for t in c.turns} for c in chunks] == [{0}, {1}]
+
+
+def test_section_ending_in_an_ellipsis_stays_in_its_section(tmp_path):
+    first = [*long_turns(2, size=100), {"speaker": "tom", "text": "And then nothing..."}]
+    p = sectioned(tmp_path, [first, long_turns(2, size=100)])
+    chunks = pc.plan_chunks(pc.load_episode(p, cfg()), cfg())
+    assert [[t.section for t in c.turns] for c in chunks] == [[0, 0, 0], [1, 1]]
+
+
+def test_editing_a_short_section_only_rerenders_that_section(tmp_path):
+    p = sectioned(tmp_path, [long_turns(2, size=230) for _ in range(16)])
+    api = FakeApi()
+    first = pc.render(pc.load_episode(p, cfg()), cfg(), client(api), log=lambda *_: None)
+    data = json.loads(p.read_text())
+    data["sections"][0]["turns"].append({"speaker": "tom", "text": "word " * 40})
+    p.write_text(json.dumps(data))
+    second = pc.render(pc.load_episode(p, cfg()), cfg(), client(api), log=lambda *_: None)
+    assert second["rendered"] == 1 and second["reused"] == first["requests"] - 1
+
+
+def test_carried_interruption_goes_back_when_next_turn_cannot_fit(tmp_path):
+    turns = [
+        {"speaker": "maya", "text": "a" * 1700},
+        {"speaker": "tom", "text": "and then—"},
+        {"speaker": "maya", "text": "b" * 1795},
+    ]
+    chunks = pc.plan_chunks(pc.load_episode(script(tmp_path, turns), cfg()), cfg())
+    assert [[len(t.text) for t in c.turns] for c in chunks] == [[1700, 9], [1795]]
+
+
+def test_cjk_turn_splits_at_sentence_ends():
+    text = "光はとても速い。" * 300
+    parts = pc.split_long_text(text, 1800)
+    assert len(parts) > 1 and all(p.endswith("。") and len(p) <= 1800 for p in parts)
+    assert "".join(parts) == text
+
+
+@pytest.mark.parametrize(
+    "title,slug",
+    [
+        ("How Fast Is Light?", "how-fast-is-light"),
+        ("Über Größe", "uber-große"),
+        ("Скорость света", "скорость-света"),
+    ],
+)
+def test_slugify_keeps_letters(title, slug):
+    assert pc.slugify(title) == slug
 
 
 def test_hash_changes_with_voice_and_model(tmp_path):
@@ -256,6 +305,23 @@ def test_check_flags_approval_and_reports_missing_permission(tmp_path):
     assert report["needs_approval"] is True
     assert report["quota"] == {"available": False, "reason": "the key lacks User read permission"}
     assert report["requests"] >= 10
+
+
+def test_check_counts_only_requests_that_are_not_cached(tmp_path):
+    p = sectioned(tmp_path, [long_turns(4, size=300) for _ in range(4)])
+    pc.render(pc.load_episode(p, cfg()), cfg(), client(FakeApi()), log=lambda *_: None)
+    data = json.loads(p.read_text())
+    data["sections"][1]["turns"][0]["text"] += " Edited."
+    p.write_text(json.dumps(data))
+    ep = pc.load_episode(p, cfg())
+    changed = [c for c in pc.plan_chunks(ep, cfg()) if c.turns[0].section == 1]
+    need = sum(c.chars for c in changed)
+    sub = {"character_count": 0, "character_limit": need + 1}
+    api = FakeApi(fail={(lambda u, b: "subscription" in u): (200, {}, json.dumps(sub).encode())})
+    report = pc.check_report(ep, cfg(auto_render_max_chars=need + 1), client(api))
+    assert report["errors"] == []
+    assert report["characters_to_render"] == need < report["characters"]
+    assert report["needs_approval"] is False
 
 
 def test_check_errors_when_quota_too_small(tmp_path):
@@ -312,6 +378,36 @@ def test_render_disables_stitching_when_rejected(tmp_path):
     assert all("previous_request_ids" not in b for b in later)
 
 
+def test_rejected_stitching_is_not_saved(tmp_path):
+    ep = pc.load_episode(script(tmp_path, long_turns(20)), cfg())
+    rejected = json.dumps({"detail": {"message": "no"}}).encode()
+    api = FakeApi(fail={(lambda u, b: b and "previous_request_ids" in b): (422, {}, rejected)})
+    pc.render(ep, cfg(), client(api), log=lambda *_: None)
+    assert "stitching_disabled" not in json.loads(pc.state_path(ep).read_text())
+    last = pc.plan_chunks(ep, cfg())[-1]
+    pc.chunk_file(ep, last, cfg()).unlink()
+    api2 = FakeApi()
+    again = pc.render(ep, cfg(), client(api2), log=lambda *_: None)
+    assert again["stitching"] is True and "previous_request_ids" in api2.calls[0]["body"]
+
+
+def test_old_request_ids_are_not_sent(tmp_path):
+    p = script(tmp_path, long_turns(20))
+    ep = pc.load_episode(p, cfg())
+    pc.render(ep, cfg(), client(FakeApi()), log=lambda *_: None)
+    state = json.loads(pc.state_path(ep).read_text())
+    for entry in state["chunks"].values():
+        entry["rendered_at"] -= 3 * 3600
+    pc.state_path(ep).write_text(json.dumps(state))
+    data = json.loads(p.read_text())
+    data["sections"][0]["turns"][-1]["text"] += " Edited."
+    p.write_text(json.dumps(data))
+    api = FakeApi()
+    result = pc.render(pc.load_episode(p, cfg()), cfg(), client(api), log=lambda *_: None)
+    assert result["rendered"] == 1
+    assert "previous_request_ids" not in api.calls[0]["body"]
+
+
 def test_render_failure_keeps_finished_chunks_and_hides_key(tmp_path):
     ep = pc.load_episode(script(tmp_path, long_turns(20)), cfg())
     calls = {"n": 0}
@@ -333,6 +429,38 @@ def test_retries_on_rate_limit(tmp_path):
     api = FakeApi(fail={(lambda u, b: True): [(429, {"retry-after": "0"}, b""), (503, {}, b"")]})
     resp = client(api).call("GET", "/v1/models")
     assert resp.body.startswith(b"AUDIO") and len(api.calls) == 3
+
+
+class raising:
+    def __init__(self, exc):
+        self.exc = exc
+        self.calls = []
+
+    def __call__(self, method, url, headers, body, timeout):
+        self.calls.append(url)
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [TimeoutError("read timed out"), pc.ResponseLost("dropped"), http.client.IncompleteRead(b"")],
+)
+def test_billed_post_is_not_retried_after_it_was_sent(exc):
+    t = raising(exc)
+    with pytest.raises(pc.PodcastError, match="not retried"):
+        client(t).call("POST", "/v1/text-to-dialogue", json_body={})
+    assert len(t.calls) == 1
+
+
+def test_get_and_unsent_requests_are_retried():
+    t = raising(TimeoutError("slow"))
+    with pytest.raises(pc.PodcastError):
+        client(t).call("GET", "/v1/models")
+    assert len(t.calls) == 5
+    refused = raising(urllib.error.URLError(ConnectionRefusedError()))
+    with pytest.raises(pc.PodcastError):
+        client(refused).call("POST", "/v1/text-to-dialogue", json_body={})
+    assert len(refused.calls) == 5
 
 
 # ---------------------------------------------------------------- music
@@ -357,6 +485,58 @@ def test_music_request_errors_are_not_hidden(tmp_path):
 def test_music_disabled_per_episode(tmp_path):
     ep = pc.load_episode(script(tmp_path, music=False), cfg())
     assert pc.make_music(ep, cfg(), client(FakeApi()), log=lambda *_: None) is None
+    ep = pc.load_episode(script(tmp_path, music={"enabled": False}), cfg())
+    assert pc.music_spec(ep, cfg()) is None
+
+
+@pytest.mark.parametrize("value", [False, None])
+def test_music_off_in_config(tmp_path, value):
+    ep = pc.load_episode(script(tmp_path), cfg(music=value))
+    assert pc.music_spec(ep, cfg(music=value)) is None
+    assert pc.check_report(ep, cfg(music=value), None)["music"] == "none"
+
+
+def test_relative_music_file_is_next_to_the_script(tmp_path, monkeypatch):
+    ep = pc.load_episode(script(tmp_path, music={"file": "theme.mp3"}), cfg())
+    (ep.dir / "theme.mp3").write_bytes(b"x")
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert pc.make_music(ep, cfg(), client(FakeApi()), log=lambda *_: None) == ep.dir / "theme.mp3"
+    (ep.dir / "theme.mp3").unlink()
+    with pytest.raises(pc.PodcastError, match="music file not found"):
+        pc.existing_theme(ep, cfg())
+
+
+def test_empty_music_response_is_not_cached(tmp_path):
+    ep = pc.load_episode(script(tmp_path), cfg())
+    api = FakeApi(fail={(lambda u, b: "/v1/music" in u): (200, {}, b"")})
+    with pytest.raises(pc.PodcastError, match="no audio"):
+        pc.make_music(ep, cfg(), client(api), log=lambda *_: None)
+    assert not (ep.dir / "music").exists() or not any((ep.dir / "music").iterdir())
+
+
+@pytest.mark.parametrize(
+    "status,message,code,expected",
+    [
+        (422, "Invalid prompt; see explanation", "", False),
+        (429, "too many concurrent requests", "", False),
+        (401, "missing the permission music_generation", "missing_permissions", True),
+        (401, "quota exceeded", "quota_exceeded", True),
+        (402, "", "", True),
+    ],
+)
+def test_music_unavailable_reads_status_and_code(status, message, code, expected):
+    assert pc.music_unavailable(pc.ApiError(status, message, "/v1/music", code)) is expected
+
+
+def test_all_renders_speech_even_when_music_fails(tmp_path, monkeypatch):
+    ep = pc.load_episode(script(tmp_path), cfg())
+    api = FakeApi(fail={(lambda u, b: "/v1/music" in u): (503, {}, b"")})
+    monkeypatch.setattr(pc, "master", lambda ep, cfg, theme, log: {"music": bool(theme)})
+    result = pc.run_all(ep, cfg(), client(api), log=lambda *_: None)
+    assert result["render"]["rendered"] == 1
+    assert result["music"] is None and result["master"] == {"music": False}
 
 
 def test_music_is_cached(tmp_path):
@@ -422,6 +602,28 @@ def test_master_mixes_mixed_formats(tmp_path, with_music):
     assert "[" not in Path(result["transcript"]).read_text().split("\n", 3)[3]
 
 
+@pytest.mark.skipif(not HAS_FFMPEG, reason="ffmpeg not installed")
+def test_master_reads_raw_pcm(tmp_path):
+    c = cfg(output_format="pcm_24000")
+    ep = pc.load_episode(script(tmp_path), c)
+    state = {"chunks": {}}
+    for chunk in pc.plan_chunks(ep, c):
+        f = pc.chunk_file(ep, chunk, c)
+        f.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi",
+                "-i", "sine=frequency=300:duration=2:sample_rate=24000",
+                "-f", "s16le", "-ac", "1", str(f),
+            ],
+            check=True,
+        )  # fmt: skip
+        state["chunks"][chunk.hash] = {"file": f.name}
+    pc.save_state(ep, state)
+    result = pc.master(ep, c, None, log=lambda *_: None)
+    assert abs(probe(result["episode"])[2] - 2) < 0.5
+
+
 def test_master_refuses_unrendered_episode(tmp_path):
     ep = pc.load_episode(script(tmp_path), cfg())
     if not HAS_FFMPEG:
@@ -448,3 +650,27 @@ def test_cli_check_exit_codes(tmp_path):
         check=False,
     )
     assert run.returncode == 1
+
+
+def test_cli_master_needs_no_api_key(tmp_path):
+    run = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "master", str(script(tmp_path))],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert run.returncode == 1 and "API key" not in run.stderr
+
+
+def test_voices_language_is_filtered_locally():
+    voices = {
+        "voices": [
+            {"voice_id": "a", "name": "Anna", "labels": {"language": "de"}},
+            {"voice_id": "b", "name": "Bob", "verified_languages": [{"language": "de"}]},
+            {"voice_id": "c", "name": "Cat", "labels": {"language": "en"}},
+        ]
+    }
+    api = FakeApi(fail={(lambda u, b: "/v2/voices" in u): (200, {}, json.dumps(voices).encode())})
+    rows = pc.list_voices(cfg(), None, "de", None, client=client(api))
+    assert [r.split()[0] for r in rows] == ["a", "b"]
+    assert "language=" not in api.calls[0]["url"]
