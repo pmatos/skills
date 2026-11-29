@@ -149,7 +149,7 @@ Study what scored high and low, and read the notes. Say what you learned, and as
 
 Then start the round:
 
-1. Copy `dashboard.html`, `web/` and `data/outfits.json` into `archive/round<N>/`. The archived page uses relative image paths, so it keeps working with its own copy of `web/`. Do not edit its paths.
+1. Copy `dashboard.html`, `web/` and `data/outfits.json` into `archive/round<N>/`. The archived page uses relative image paths, so it keeps working with its own copy of `web/`. Do not edit its image paths. If it links to an earlier round, change that link in the copy from `archive/round<M>/dashboard.html` to `../round<M>/dashboard.html`.
 2. In `lookbook.json`, raise `round` by one and set `previous_round` to `archive/round<N>/dashboard.html`.
 3. Start a new `data/outfits.json`. Keep `items.tsv`, `notes.json` and `products/`, because new outfits can reuse products.
 4. Give the new outfits new ids, so ratings and try-on photos never mix between rounds.

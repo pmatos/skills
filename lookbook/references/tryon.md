@@ -65,7 +65,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/lookbook.py" tryon <dir> SC2_front SC2_thre
 
 ## Shared basics in photos
 
-When outfits share basics (see `data-format.md`), basics with `in_photo: true` are added to every sheet, so the shoes appear in every photo. When any basic has `in_photo: false`, the prompt says that the person wears no coat or jacket. To show the basics together, add an outfit such as `{"id": "BASICS", "items": [12, 31], "styling": "Jacket worn open.", "hidden": true, "show_basics": true}`. `show_basics` puts every basic on the sheet, outer layer included. `hidden` keeps the outfit off the dashboard. Run `prompts BASICS` and `tryon BASICS_front`, then set `"photo": "BASICS_front"` in `basics.json`. Use it as a rough check of proportions, such as whether a long top shows below the jacket. It is not a fitting.
+When outfits share basics (see `data-format.md`), basics with `in_photo: true` are added to every sheet, so the shoes appear in every photo. When any basic has `in_photo: false`, the prompt says that the person wears no coat or jacket beyond the outfit's own products. To show the basics together, add an outfit such as `{"id": "BASICS", "items": [12, 31], "styling": "Jacket worn open.", "hidden": true, "show_basics": true}`. `show_basics` puts every basic on the sheet, outer layer included. `hidden` keeps the outfit off the dashboard. Run `prompts BASICS` and `tryon BASICS_front`, then set `"photo": "BASICS_front"` in `basics.json`. Use it as a rough check of proportions, such as whether a long top shows below the jacket. It is not a fitting.
 
 ## Cost and time
 

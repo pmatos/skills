@@ -70,6 +70,22 @@ def test_garment_words():
     assert lb.garment("Retro court trainers") == "trainers"
     assert lb.garment("Long cardigan with pockets") == "cardigan"
     assert lb.garment("Something odd") == "item"
+    assert lb.garment("Oversized sweatshirt") == "sweatshirt"
+    assert lb.garment("Coated skinny jeans") == "jeans"
+    assert lb.garment("Dress shoes") == "shoes"
+    assert lb.garment("Shirt dress") == "dress"
+    assert lb.garment("Jeans with coated finish") == "jeans"
+    assert lb.garment("Jumper with shirt collar") == "jumper"
+    assert lb.garment("Straight leg jeans - blue denim") == "jeans"
+    assert lb.garment("Slim chinos") == "chinos"
+    assert lb.garment("Chino shorts") == "shorts"
+    assert lb.garment("Slim two-piece suit") == "suit"
+    assert lb.garment("Wide-leg jumpsuit") == "jumpsuit"
+    assert lb.garment("Suit trousers") == "trousers"
+    assert lb.garment("Silk blend micro-pattern tie") == "tie"
+    assert lb.garment("Suede booties") == "ankle boots"
+    assert lb.garment("Tie-dye T-shirt") == "shirt"
+    assert lb.garment("Steel analogue watch") == "watch"
 
 
 def test_sheet_items_add_only_basics_in_photo(project):
@@ -192,3 +208,125 @@ def test_tryon_without_pending_list_explains(project, monkeypatch):
     monkeypatch.setattr(lb.shutil, "which", lambda _: "/usr/bin/codex")
     with pytest.raises(SystemExit, match="Run `prompts` first"):
         lb.main(["tryon", str(project)])
+
+
+def write_json(path, data):
+    path.write_text(json.dumps(data))
+
+
+def test_image_size_follows_exif_orientation(monkeypatch):
+    seen = []
+
+    def fake_run(cmd):
+        seen.append(cmd)
+        return lb.subprocess.CompletedProcess(cmd, 0, stdout="300 400", stderr="")
+
+    monkeypatch.setattr(lb, "run", fake_run)
+    assert lb.image_size(Path("x.jpg")) == (300, 400)
+    assert "-auto-orient" in seen[0]
+
+
+def test_sheet_is_rebuilt_when_items_change(project, monkeypatch):
+    builds = []
+
+    def fake_run(cmd):
+        builds.append(cmd)
+        Path(cmd[-1]).write_bytes(b"sheet")
+        return lb.subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(lb, "run", fake_run)
+    for iid in ("1", "2", "3", "4", "5"):
+        (project / "products" / f"{iid}.jpg").write_bytes(b"img")
+    p = lb.Project(project)
+    fe1 = p.outfits[1]
+    lb.build_sheet(p, fe1)
+    lb.build_sheet(p, fe1)
+    assert len(builds) == 1
+    lb.build_sheet(p, {**fe1, "items": [1, 2, 3]})
+    assert len(builds) == 2
+
+
+def test_jobs_split_on_first_underscore(project, monkeypatch):
+    cfg = json.loads((project / "lookbook.json").read_text())
+    cfg["poses"] = {"side_view": "They stand side on."}
+    write_json(project / "lookbook.json", cfg)
+    (project / "prompts" / "CA1_side_view.txt").write_text("prompt")
+    seen = []
+    monkeypatch.setattr(lb.subprocess, "run", lambda cmd, **kw: seen.append(cmd))
+    p = lb.Project(project)
+    assert lb.codex_job(p, "CA1_side_view").startswith("MISSING")
+    assert str(project / "photos" / "side_view.jpg") in seen[0]
+    assert str(project / "sheets" / "CA1.jpg") in seen[0]
+
+
+def test_tryon_and_reject_refuse_unknown_job_ids(project, monkeypatch):
+    monkeypatch.setattr(lb.shutil, "which", lambda _: "/usr/bin/codex")
+    outfits = json.loads((project / "data/outfits.json").read_text())
+    write_json(project / "data/outfits.json", [*outfits, {"items": [1]}])
+    with pytest.raises(SystemExit, match="unknown job ids: CA1"):
+        lb.main(["tryon", str(project), "CA1"])
+    with pytest.raises(SystemExit, match="unknown job ids: SC9_front"):
+        lb.main(["reject", str(project), "SC9_front"])
+
+
+def test_prompts_for_some_ids_keep_other_pending_jobs(project, monkeypatch):
+    monkeypatch.setattr(lb, "build_sheet", lambda p, o: None)
+    lb.main(["prompts", str(project), "FE1"])
+    pending = (project / "prompts" / "pending.txt").read_text().split()
+    assert pending == ["CA1_front", "CA1_threequarter", "FE1_front", "FE1_threequarter"]
+    assert not (project / "prompts" / "CA1_front.txt").exists()
+    with pytest.raises(SystemExit, match="no outfit with id SC9"):
+        lb.main(["prompts", str(project), "SC9"])
+
+
+def test_outfit_with_its_own_jacket_keeps_it(project):
+    p = lb.Project(project)
+    own = {**p.outfits[0], "items": [4, 2]}
+    text = lb.edit_prompt(p, own, "front", project / "x.png")
+    assert lb.NO_OTHER_OUTER in text and lb.NO_OUTER not in text
+
+
+def test_failed_download_leaves_no_file(project, monkeypatch):
+    rows = (project / "data/items.tsv").read_text().splitlines()
+    rows[1] = rows[1] + "abc.jpg"
+    (project / "data/items.tsv").write_text("\n".join(rows) + "\n")
+
+    def boom(*a, **kw):
+        raise lb.urllib.error.URLError("offline")
+
+    monkeypatch.setattr(lb.urllib.request, "urlopen", boom)
+    with pytest.raises(SystemExit, match="could not download items: 1"):
+        lb.main(["images", str(project)])
+    assert not list((project / "products").iterdir())
+
+
+def test_problems_checks_rules_palette_and_tolerates_bad_outfits(project, capsys):
+    cfg = json.loads((project / "lookbook.json").read_text())
+    cfg["rules"] = "Every top has sleeves."
+    write_json(project / "lookbook.json", cfg)
+    write_json(project / "data/palette.json", {"best": [{"name": "Olive"}]})
+    write_json(project / "data/outfits.json", [{"id": "CA1"}])
+    with pytest.raises(SystemExit):
+        lb.main(["check", str(project)])
+    out = capsys.readouterr().out
+    assert "'rules' must be a list" in out
+    assert "'Olive' needs a hex colour" in out
+    assert "CA1: missing 'items'" in out
+
+
+def test_string_and_number_ids_are_the_same_item(project):
+    p = lb.Project(project)
+    assert p.sheet_items({**p.outfits[0], "items": ["1", "3"]}) == ["1", "3"]
+
+
+def test_invalid_json_names_the_file(project):
+    (project / "data/outfits.json").write_text("[{")
+    with pytest.raises(SystemExit, match="data/outfits.json is not valid JSON"):
+        lb.main(["check", str(project)])
+
+
+def test_ratings_without_outfits_are_rejected(project, tmp_path_factory):
+    f = tmp_path_factory.mktemp("dl") / "x.json"
+    write_json(f, {"schema": "lookbook-ratings/1"})
+    with pytest.raises(SystemExit, match="not a lookbook ratings export"):
+        lb.main(["ratings", str(project), str(f)])

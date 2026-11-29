@@ -59,4 +59,4 @@ Then run `lookbook.py images <dir>`.
 
 ## Rate limits
 
-Parallel page loads quickly trigger HTTP 429. Keep a pause of two to three seconds between product pages. If 429 appears, wait a few minutes and lengthen the pause. `zverifyAll` skips slugs that it already read.
+Parallel page loads quickly trigger HTTP 429. Keep a pause of two to three seconds between product pages. If 429 appears, wait a few minutes and lengthen the pause. `zverifyAll` skips slugs that it already read, retries the ones that came back with `err`, and refuses to start while a run is still going.

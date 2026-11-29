@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import http.client
 import json
 import re
 import shutil
@@ -49,6 +50,7 @@ DEFAULT_CONFIG = {
 GARMENT = [
     ("tights", "tights"),
     ("jumpsuit", "jumpsuit"),
+    ("suit", "suit"),
     ("dress", "dress"),
     ("skirt", "skirt"),
     ("blazer", "blazer"),
@@ -69,6 +71,7 @@ GARMENT = [
     ("sweater", "jumper"),
     ("top", "top"),
     ("jeans", "jeans"),
+    ("chino", "chinos"),
     ("joggers", "jogging trousers"),
     ("leggings", "leggings"),
     ("shorts", "shorts"),
@@ -85,6 +88,8 @@ GARMENT = [
     ("shoes", "shoes"),
     ("scarf", "scarf"),
     ("bag", "bag"),
+    ("tie", "tie"),
+    ("watch", "watch"),
 ]
 
 EDIT_PROMPT = """Use your image generation tool in EDIT mode. Attached image 1 is a real photo of a person; use it as the base image to edit. Attached image 2 is a close-up of their face for reference. Attached image 3 is a product sheet with numbered panels; each panel is one exact product.
@@ -105,6 +110,10 @@ NO_OUTER = (
     "They wear NO coat and NO jacket: the outfit is shown indoors, "
     "and the top layer is the one listed above."
 )
+NO_OTHER_OUTER = (
+    "They wear no coat or jacket other than the products listed above: the outfit is shown indoors."
+)
+OUTER = {"blazer", "parka", "puffer jacket", "coat", "jacket", "fleece jacket"}
 
 
 class LookbookError(Exception):
@@ -112,11 +121,16 @@ class LookbookError(Exception):
 
 
 def garment(name: str) -> str:
-    n = name.lower()
+    # The head noun comes last in English names ("Coated jeans", "Shirt dress"),
+    # before any "with ..." or " - colour" tail, so the match that ends furthest
+    # right in that head wins, and the longest on a tie.
+    n = re.split(r"\s+(?:with|-|–|—)\s+|,", name.lower())[0]
+    best = None
     for key, label in GARMENT:
-        if key in n:
-            return label
-    return "item"
+        i = n.rfind(key)
+        if i >= 0 and (best is None or (i + len(key), len(key)) > best[0]):
+            best = ((i + len(key), len(key)), label)
+    return best[1] if best else "item"
 
 
 def slugify(text: str) -> str:
@@ -129,7 +143,7 @@ class Project:
         cfg_path = self.root / "lookbook.json"
         if not cfg_path.exists():
             raise LookbookError(f"{cfg_path} not found. Run `lookbook.py init` first.")
-        self.config = {**DEFAULT_CONFIG, **json.loads(cfg_path.read_text())}
+        self.config = {**DEFAULT_CONFIG, **self._json("lookbook.json", {})}
         if not self.config["slug"]:
             self.config["slug"] = slugify(self.config["title"] or self.config["person"])
         self.items = self._items()
@@ -140,7 +154,10 @@ class Project:
 
     def _json(self, rel, default):
         p = self.root / rel
-        return json.loads(p.read_text()) if p.exists() else default
+        try:
+            return json.loads(p.read_text()) if p.exists() else default
+        except json.JSONDecodeError as e:
+            raise LookbookError(f"{rel} is not valid JSON: {e}") from None
 
     def _items(self) -> dict[str, dict]:
         p = self.root / "data/items.tsv"
@@ -166,7 +183,9 @@ class Project:
             extra = [b["id"] for b in basics if b.get("in_photo")]
         else:
             extra = []
-        return list(outfit["items"]) + [i for i in extra if i not in outfit["items"]]
+        own = list(outfit.get("items", []))
+        have = {str(i) for i in own}
+        return own + [i for i in extra if str(i) not in have]
 
     def hides_basics(self, outfit: dict) -> bool:
         if outfit.get("show_basics"):
@@ -176,8 +195,18 @@ class Project:
         )
 
     def jobs(self, outfit_ids=None) -> list[str]:
-        ids = [o["id"] for o in self.outfits if not outfit_ids or o["id"] in outfit_ids]
+        ids = [
+            o["id"] for o in self.outfits if "id" in o and (not outfit_ids or o["id"] in outfit_ids)
+        ]
         return [f"{oid}_{pose}" for oid in ids for pose in self.config["poses"]]
+
+    def check_jobs(self, jobs) -> None:
+        known = set(self.jobs())
+        unknown = [j for j in jobs if j not in known]
+        if unknown:
+            raise LookbookError(
+                f"unknown job ids: {' '.join(unknown)}. Job ids look like <outfit>_<pose>."
+            )
 
 
 def problems(p: Project) -> list[str]:
@@ -212,6 +241,16 @@ def problems(p: Project) -> list[str]:
             float(it["price"])
         except (TypeError, ValueError):
             out.append(f"item {iid}: price '{it['price']}' is not a number")
+    rules = p.config["rules"]
+    if not isinstance(rules, list) or not all(isinstance(r, str) for r in rules):
+        out.append("lookbook.json: 'rules' must be a list of sentences")
+    for group in ("best", "neutrals"):
+        for s in p.palette.get(group, []):
+            s = s if isinstance(s, dict) else {}
+            if not re.fullmatch(r"#[0-9a-fA-F]{6}", str(s.get("hex", ""))):
+                out.append(
+                    f"palette {group}: '{s.get('name', '?')}' needs a hex colour like #5E6B2F"
+                )
     for pose in p.config["poses"]:
         if not p.path("photos", f"{pose}.jpg").exists():
             out.append(f"photos/{pose}.jpg is missing (one base photo per pose)")
@@ -225,7 +264,8 @@ def run(cmd: list[str]) -> subprocess.CompletedProcess:
 
 
 def image_size(path: Path) -> tuple[int, int]:
-    w, h = run(["magick", "identify", "-format", "%w %h", f"{path}[0]"]).stdout.split()
+    out = run(["magick", f"{path}[0]", "-auto-orient", "-format", "%w %h", "info:"]).stdout
+    w, h = out.split()
     return int(w), int(h)
 
 
@@ -279,16 +319,25 @@ def cmd_check(args) -> None:
 def cmd_images(args) -> None:
     p = Project(Path(args.dir))
     p.path("products").mkdir(exist_ok=True)
-    got = 0
+    got, failed = 0, []
     for iid, it in p.items.items():
         dst = p.path("products", f"{iid}.jpg")
         if dst.exists() or not it.get("img"):
             continue
         req = urllib.request.Request(CDN.format(img=it["img"]), headers={"User-Agent": "lookbook"})
-        with urllib.request.urlopen(req, timeout=30) as r, dst.open("wb") as f:
-            shutil.copyfileobj(r, f)
+        tmp = dst.with_suffix(".part")
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r, tmp.open("wb") as f:
+                shutil.copyfileobj(r, f)
+        except (OSError, http.client.HTTPException) as e:
+            tmp.unlink(missing_ok=True)
+            failed.append(f"{iid} ({e})")
+            continue
+        tmp.replace(dst)
         got += 1
     print(got, "product images downloaded")
+    if failed:
+        raise LookbookError("could not download items: " + ", ".join(failed))
 
 
 def outfit_lines(p: Project, outfit: dict) -> str:
@@ -308,7 +357,8 @@ def edit_prompt(p: Project, outfit: dict, pose: str, out: Path) -> str:
     if any("tights" in p.item(i)["name"].lower() for i in outfit["items"]):
         rules.append("The legs show the tights from the product sheet.")
     if p.hides_basics(outfit):
-        rules.append(NO_OUTER)
+        own_outer = any(garment(p.item(i)["name"]) in OUTER for i in outfit["items"])
+        rules.append(NO_OTHER_OUTER if own_outer else NO_OUTER)
     return EDIT_PROMPT.format(
         keep=p.config["keep"],
         pose=p.config["poses"][pose],
@@ -320,12 +370,20 @@ def edit_prompt(p: Project, outfit: dict, pose: str, out: Path) -> str:
 
 
 def build_sheet(p: Project, outfit: dict) -> Path:
-    files = [p.path("products", f"{i}.jpg") for i in p.sheet_items(outfit)]
+    ids = p.sheet_items(outfit)
+    files = [p.path("products", f"{i}.jpg") for i in ids]
     for f in files:
         if not f.exists():
             raise LookbookError(f"{f} is missing. Run `images` first.")
     dst = p.path("sheets", f"{outfit['id']}.jpg")
-    if dst.exists() and all(dst.stat().st_mtime >= f.stat().st_mtime for f in files):
+    stamp = dst.with_suffix(".txt")
+    manifest = " ".join(str(i) for i in ids) + "\n"
+    if (
+        dst.exists()
+        and stamp.exists()
+        and stamp.read_text() == manifest
+        and all(dst.stat().st_mtime >= f.stat().st_mtime for f in files)
+    ):
         return dst
     args = []
     for k, f in enumerate(files):
@@ -335,6 +393,7 @@ def build_sheet(p: Project, outfit: dict) -> Path:
         ["magick", "montage", *args, "-tile", f"{len(files)}x1", "-geometry", "420x620+8+8"]
         + ["-pointsize", "40", "-background", "white", str(dst)]
     )
+    stamp.write_text(manifest)
     return dst
 
 
@@ -343,16 +402,20 @@ def cmd_prompts(args) -> None:
     found = [x for x in problems(p) if not x.startswith("photos/")]
     if found:
         raise LookbookError("fix these first:\n  " + "\n  ".join(found))
+    unknown = sorted(set(args.ids) - {o["id"] for o in p.outfits})
+    if unknown:
+        raise LookbookError(f"no outfit with id {', '.join(unknown)} in data/outfits.json")
     p.path("prompts").mkdir(exist_ok=True)
     pending = []
     for o in p.outfits:
-        if args.ids and o["id"] not in args.ids:
-            continue
-        build_sheet(p, o)
+        chosen = not args.ids or o["id"] in args.ids
+        if chosen:
+            build_sheet(p, o)
         for pose in p.config["poses"]:
             jid = f"{o['id']}_{pose}"
             out = p.path("tryon", f"{jid}.png")
-            p.path("prompts", f"{jid}.txt").write_text(edit_prompt(p, o, pose, out))
+            if chosen:
+                p.path("prompts", f"{jid}.txt").write_text(edit_prompt(p, o, pose, out))
             if not out.exists():
                 pending.append(jid)
     p.path("prompts", "pending.txt").write_text("".join(j + "\n" for j in pending))
@@ -360,7 +423,7 @@ def cmd_prompts(args) -> None:
 
 
 def codex_job(p: Project, jid: str) -> str:
-    oid, pose = jid.rsplit("_", 1)
+    oid, pose = jid.split("_", 1)
     out = p.path("tryon", f"{jid}.png")
     if out.exists():
         return f"SKIP {jid}"
@@ -389,7 +452,9 @@ def cmd_tryon(args) -> None:
         raise LookbookError(
             "no jobs given and prompts/pending.txt is missing. Run `prompts` first."
         )
-    jobs = args.jobs or pending.read_text().split()
+    p.check_jobs(args.jobs)
+    known = set(p.jobs())
+    jobs = args.jobs or [j for j in pending.read_text().split() if j in known]
     p.path("tryon").mkdir(exist_ok=True)
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
         for line in pool.map(lambda j: codex_job(p, j), jobs):
@@ -398,15 +463,18 @@ def cmd_tryon(args) -> None:
 
 def cmd_reject(args) -> None:
     p = Project(Path(args.dir))
+    p.check_jobs(args.jobs)
     dst = p.path("archive", "rejected")
     dst.mkdir(parents=True, exist_ok=True)
     for jid in args.jobs:
+        moved = False
         for ext in ("png", "log"):
             src = p.path("tryon", f"{jid}.{ext}")
             if src.exists():
                 n = len(list(dst.glob(f"{jid}*.{ext}")))
                 src.rename(dst / f"{jid}{'-' + str(n) if n else ''}.{ext}")
-        print("moved", jid, "to archive/rejected")
+                moved = True
+        print(f"moved {jid} to archive/rejected" if moved else f"nothing to move for {jid}")
 
 
 def item_payload(p: Project, iid) -> dict:
@@ -468,15 +536,15 @@ def build_payload(p: Project, with_images: bool = True) -> dict:
             {**item_payload(p, b["id"]), "role": b.get("role", ""), "why": b.get("why", "")}
             for b in p.basics["items"]
         ]
-        cap = {i["id"]: i["price"] for o in outfits if o.get("basics") for i in o["items"]}
-        cap.update({b["id"]: b["price"] for b in b_items})
+        cap = {str(i["id"]): i["price"] for o in outfits if o.get("basics") for i in o["items"]}
+        cap.update({str(b["id"]): b["price"] for b in b_items})
         photo = p.basics.get("photo")
         basics = {
             "title": p.basics.get("title", "Worn with every outfit"),
             "intro": p.basics.get("intro", ""),
             "with": p.basics.get("with", "Worn with the shared basics."),
             "items": b_items,
-            "photo": look_payload(p, photo, bases.get(photo.rsplit("_", 1)[-1]))
+            "photo": look_payload(p, photo, bases.get(photo.split("_", 1)[-1]))
             if photo and with_images
             else None,
             "capsule": {
@@ -524,8 +592,15 @@ def cmd_dashboard(args) -> None:
 
 
 def load_ratings(path: Path) -> dict:
-    data = json.loads(path.read_text())
-    if data.get("schema") != "lookbook-ratings/1":
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError:
+        data = None
+    if (
+        not isinstance(data, dict)
+        or data.get("schema") != "lookbook-ratings/1"
+        or not isinstance(data.get("outfits"), dict)
+    ):
         raise LookbookError(f"{path} is not a lookbook ratings export")
     return data
 

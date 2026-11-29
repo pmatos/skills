@@ -327,8 +327,8 @@ function renderShortlist(){
   if(!state.fav || !F.length){ el.classList.remove('show'); el.innerHTML=''; return; }
   el.classList.add('show');
   const shared = DATA.basics && F.some(o => o.basics);
-  const uniq = new Map(); F.forEach(o => o.items.forEach(i => uniq.set(i.id, i)));
-  if(shared) DATA.basics.items.forEach(i => uniq.set(i.id, i));
+  const uniq = new Map(); F.forEach(o => o.items.forEach(i => uniq.set(String(i.id), i)));
+  if(shared) DATA.basics.items.forEach(i => uniq.set(String(i.id), i));
   const sum = [...uniq.values()].reduce((s,i)=>s+i.price,0);
   el.innerHTML = `<h3>${F.length} favourite outfit${F.length>1?'s':''}</h3>
     <p>${uniq.size} different pieces, ${eur(sum)} if you bought each piece once${shared?', including the shared basics':''}.</p>
