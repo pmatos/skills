@@ -184,7 +184,7 @@ footer p{max-width:70ch}
 
 <footer class="wrap">
   <section class="export" aria-labelledby="exportTitle">
-    <p id="exportTitle">When you have rated the outfits, save the ratings to a file and give it to Claude. The next round of outfits will build on what you liked.</p>
+    <p id="exportTitle">When you have rated the outfits, save the ratings to a file and send it back. The next round of outfits will build on what you liked.</p>
     <button class="btn" id="exportBtn">Save ratings to a file</button>
     <span class="status" id="exportStatus" aria-live="polite"></span>
   </section>
@@ -348,15 +348,40 @@ function ratingsExport(){
   return {schema:'lookbook-ratings/1', slug:C.slug, round:C.round, exported:new Date().toISOString(), outfits};
 }
 
+// As a claude.ai Artifact the page saves through the `downloads` capability;
+// opened as a local file it uses a plain download link.
+let DL = null;
+try { window.claude?.use?.('downloads').then(d => { DL = d; }).catch(() => {}); } catch(e) {}
+
 function exportRatings(){
   const out = ratingsExport();
   const rated = Object.values(out.outfits).filter(r => r.rating || r.fav || r.note).length;
   const file = `ratings-${C.slug}-round${C.round}.json`;
+  const text = JSON.stringify(out, null, 1);
+  const status = document.getElementById('exportStatus');
+  const summary = `${rated} of ${DATA.outfits.length} outfits have a rating, favourite or note.`;
+  const showText = why => {
+    let t = document.getElementById('exportText');
+    if(!t){ t = document.createElement('textarea'); t.id = 'exportText'; t.readOnly = true; t.rows = 6; t.style.cssText = 'width:100%;margin-top:10px;font:12px monospace'; status.after(t); }
+    t.value = text; t.select();
+    status.textContent = `${why} Copy the text below and send it back instead. ${summary}`;
+  };
+  if(window.claude){
+    if(!DL){ showText('Saving files is not available here.'); return; }
+    DL.save({filename:file, data:text})
+      .then(() => { status.textContent = `Saved ${file}. ${summary}`; })
+      .catch(e => {
+        if(e && e.code==='declined') status.textContent = 'The file was not saved. Press the button again to retry.';
+        else if(e && e.code==='rate_limited') status.textContent = 'A save is already waiting for your answer.';
+        else showText('The file could not be saved here.');
+      });
+    return;
+  }
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], {type:'application/json'}));
+  a.href = URL.createObjectURL(new Blob([text], {type:'application/json'}));
   a.download = file; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  document.getElementById('exportStatus').textContent = `Saved ${file} to your downloads folder. ${rated} of ${DATA.outfits.length} outfits have a rating, favourite or note.`;
+  status.textContent = `Saved ${file} to your downloads folder. ${summary}`;
 }
 
 function openBox(src, alt, cap){
