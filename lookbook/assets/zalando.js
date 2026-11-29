@@ -23,45 +23,44 @@ window.zsearch = async (path, n = 24) => {
   return out.slice(0, n);
 };
 
-// Product pages render their data client-side, so read them in a hidden same-origin iframe.
-window.zproduct = (slug) => new Promise((res) => {
-  const f = document.createElement('iframe');
-  f.style.cssText = 'position:fixed;left:-3000px;width:1200px;height:900px';
-  const done = (v) => { f.remove(); res(v); };
-  const to = setTimeout(() => done({ slug, err: 'timeout' }), 25000);
-  f.onload = () => setTimeout(() => {
+// Fetches a product page and reads its JSON-LD and detail list. A fetch is far lighter
+// than a hidden iframe: a long run of iframes froze the tab.
+window.zproduct = async (slug) => {
+  const ctl = new AbortController();
+  const to = setTimeout(() => ctl.abort(), 20000);
+  try {
+    const r = await fetch('/' + slug, { credentials: 'include', signal: ctl.signal });
+    if (r.status !== 200) return { slug, err: 'HTTP ' + r.status };
+    const d = new DOMParser().parseFromString(await r.text(), 'text/html');
+    let pg = null;
+    d.querySelectorAll('script[type="application/ld+json"]').forEach((s) => {
+      try {
+        const j = JSON.parse(s.textContent);
+        (Array.isArray(j) ? j : [j]).forEach((x) => { if (x && x.hasVariant) pg = x; });
+      } catch (e) { /* not product data */ }
+    });
+    if (!pg) return { slug, err: 'no product data (blocked, rate-limited or not a product page)' };
+    const variants = pg.hasVariant.map((v) => {
+      const o = Array.isArray(v.offers) ? v.offers[0] : v.offers;
+      return { size: v.size || v.name || '', inStock: /InStock/.test((o && o.availability) || ''), price: o && o.price };
+    });
+    const clean = (el) => el.textContent.replace(/\s+/g, ' ').trim();
+    const details = [];
+    d.querySelectorAll('dt').forEach((dt) => {
+      const dd = dt.nextElementSibling;
+      if (dd) details.push(clean(dt).replace(/:$/, '') + ': ' + clean(dd));
+    });
+    const imgs = (Array.isArray(pg.image) ? pg.image : [pg.image]).filter(Boolean).slice(0, 4);
+    return {
+      slug, brand: pg.brand && pg.brand.name, name: pg.name, colour: pg.color,
+      inStock: variants.filter((v) => v.inStock).map((v) => v.size), variants, details: details.slice(0, 16), imgs,
+    };
+  } catch (e) {
+    return { slug, err: String(e).slice(0, 80) };
+  } finally {
     clearTimeout(to);
-    try {
-      const d = f.contentDocument;
-      let pg = null;
-      d.querySelectorAll('script[type="application/ld+json"]').forEach((s) => {
-        try {
-          const j = JSON.parse(s.textContent);
-          (Array.isArray(j) ? j : [j]).forEach((x) => { if (x && x.hasVariant) pg = x; });
-        } catch (e) { /* not product data */ }
-      });
-      if (!pg) return done({ slug, err: 'no product data (blocked, rate-limited or not a product page)' });
-      const variants = pg.hasVariant.map((v) => {
-        const o = Array.isArray(v.offers) ? v.offers[0] : v.offers;
-        return { size: v.size || v.name || '', inStock: /InStock/.test((o && o.availability) || ''), price: o && o.price };
-      });
-      // Detail panels are collapsed, so innerText is empty; textContent still has the text.
-      const clean = (el) => el.textContent.replace(/\s+/g, ' ').trim();
-      const details = [];
-      d.querySelectorAll('dt').forEach((dt) => {
-        const dd = dt.nextElementSibling;
-        if (dd) details.push(clean(dt).replace(/:$/, '') + ': ' + clean(dd));
-      });
-      const imgs = (Array.isArray(pg.image) ? pg.image : [pg.image]).filter(Boolean).slice(0, 4);
-      done({
-        slug, brand: pg.brand && pg.brand.name, name: pg.name, colour: pg.color,
-        inStock: variants.filter((v) => v.inStock).map((v) => v.size), variants, details: details.slice(0, 16), imgs,
-      });
-    } catch (e) { done({ slug, err: String(e) }); }
-  }, 3500);
-  f.src = '/' + slug;
-  document.body.appendChild(f);
-});
+  }
+};
 
 // Reads products one at a time with a pause; parallel reads trigger HTTP 429.
 window.zverifyAll = (slugs, pauseMs = 2500) => {
@@ -115,11 +114,11 @@ window.zsearchAll = (queries, n = 12, pauseMs = 1500) => {
 window.zsearches = () => JSON.parse(localStorage.getItem('lookbook-z:search') || '{}');
 
 // The JavaScript tool returns only about 1,000 characters, so long output goes into the
-// page as plain text, where the page-text tool reads it in full. Product iframes stay.
+// page as plain text, where the page-text tool reads it in full.
 window.zshow = (text) => {
   let p = document.getElementById('lookbook-z-out');
   if (!p) {
-    [...document.body.children].forEach((c) => { if (c.tagName !== 'IFRAME') c.remove(); });
+    [...document.body.children].forEach((c) => c.remove());
     p = document.createElement('pre');
     p.id = 'lookbook-z-out';
     p.style.cssText = 'white-space:pre-wrap;font:12px monospace';

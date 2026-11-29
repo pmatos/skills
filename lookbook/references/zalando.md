@@ -17,7 +17,7 @@ Paste the contents of `assets/zalando.js` into the JavaScript tool once per tab.
 | `zsearch(path, n)` | Fetches a search or category page and returns up to `n` cards with `slug`, `text` and `img`. |
 | `zsearchAll(queries)` | Runs many `[name, path]` searches one at a time in the background and stores the cards. |
 | `zsearches()` | Returns everything that `zsearchAll` has stored so far. |
-| `zproduct(slug)` | Loads one product page in a hidden iframe and returns brand, name, colour, sizes in stock, details and image URLs. |
+| `zproduct(slug)` | Fetches one product page and returns brand, name, colour, sizes in stock, details and image URLs. |
 | `zverifyAll(slugs)` | Runs `zproduct` over many slugs one at a time in the background and stores the results. |
 | `zresults()` | Returns everything that `zverifyAll` has stored so far. |
 | `zreport(sizes)` | Lists every checked product with the wanted sizes in stock, the price of each, material, fit and image paths. |
@@ -43,6 +43,7 @@ Filter by size in the path, then add a query:
 - Confirm that the size filter works the first time on a new domain or department: the result count should drop. If it does not, find the size filter in the page's own filter links and copy its URL shape.
 - Run many small, specific searches: one per garment, colour and fabric. Broad searches return the same best-sellers again and again.
 - For a premium budget, add brand names to the queries. Plain searches return mostly cheap brands.
+- Trouser sizes can carry a length, such as `40xR` or `31x30`. A filter such as `/women/__size-31x30/` may return nothing, so search without it and check the sizes with `zreport`.
 - A card that says "From" shows the price of the cheapest size. The price of the size to order is in `zreport`.
 
 ## Checking candidates
