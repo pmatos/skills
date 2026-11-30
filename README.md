@@ -466,6 +466,26 @@ Trigger phrases: `ask about the pending rulings`, `ask the pending questions`, `
 
 **Requires**: Claude Code (it uses `AskUserQuestion`) and [`gh`](https://cli.github.com/) with write access.
 
+### `/comic` — Comic Books on Any Topic
+
+```bash
+npx skills@latest add pmatos/skills/comic
+```
+
+Makes a print-ready comic book PDF on any topic, for example a science chapter for a 10-year-old, with quizzes and an answer key if you want them.
+
+What it does:
+- Asks one short round of questions first: topic and sources, reader, length and page size, depth, art style, characters, whether you want quizzes, and which names must never appear. After that it works on its own and lists its assumptions at the end.
+- Writes a fact sheet with sources, a story bible (including who wears which flag or badge), and the whole book as `comic.json`.
+- Generates character sheets, then the panel images with the Codex CLI, with one test image before the rest. It looks at every image for text, wrong emblems and changed characters.
+- Places the speech bubbles after the images exist, against a coordinate grid, so each tail ends just outside the speaker's mouth. Each bubble and its tail are drawn as one outline.
+- Checks the laid-out pages automatically: tails, overlaps, overflow, font sizes, chapter numbering, timeline collisions, time jumping backwards, characters who speak before they are introduced, and private names in the PDF text and metadata.
+- Reviews every page against a checklist, looks at each bubble together with its speaker, has a fresh reviewer go over the pages, and reviews the final PDFs again after the last fix.
+
+Trigger phrases: `make a comic about ...`, `turn this chapter into a comic`, `a learning comic for my kid`.
+
+**Requires**: Python 3.11+, Google Chrome or Chromium, poppler (`pdftoppm`, `pdftotext`, `pdfinfo`), and the [Codex CLI](https://github.com/openai/codex) for images (or any image tool with `--provider manual`). `uv` runs the two Pillow commands. Fonts (SIL OFL) download with `comic.py fonts`.
+
 ## License
 
 MIT
