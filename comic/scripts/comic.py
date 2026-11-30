@@ -33,6 +33,7 @@ FONT_BASE = "https://github.com/google/fonts/raw/main/"
 FONT_DIR = Path.home() / ".cache" / "comic-skill" / "fonts"
 TEXT_TYPES = {"caption", "bubble", "box", "label", "sfx"}
 SPEAKING = {"speech", "shout", "thought", "whisper"}
+TAIL_TILE_PT = 220
 CAPTION_STYLES = {"yellow", "dark", "white"}
 DEFAULT_THEME = {
     "paper": "#fffdf6",
@@ -392,7 +393,7 @@ body{{font-family:'Comic Neue',sans-serif;font-weight:700;color:{th["ink"]}}}
 svg.tails{{position:absolute;left:0;top:0;width:{W}pt;height:{H}pt;z-index:5;pointer-events:none;overflow:visible}}
 .hdr{{position:absolute;left:{th["margin"]}pt;right:{th["margin"]}pt;top:{th["margin"] - 6}pt;height:{HEADER_H - 6}pt;display:flex;align-items:center;gap:10pt;border-bottom:2.5pt solid {th["ink"]}}}
 .badge{{background:{th["badge"]};color:#fff;font-family:Bangers;font-weight:400;font-size:13pt;padding:1pt 6pt;border:2pt solid {th["ink"]};transform:rotate(-2deg);white-space:nowrap}}
-.htitle{{font-family:Bangers;font-weight:400;font-size:24pt;line-height:1;flex:1;white-space:nowrap;overflow:hidden}}
+.htitle{{font-family:Bangers;font-weight:400;font-size:24pt;line-height:1.3;flex:1;white-space:nowrap;overflow:hidden}}
 .hperiod{{font-weight:400;font-size:9pt;white-space:nowrap}}
 .pnum{{position:absolute;bottom:{th["margin"] - 10}pt;left:0;right:0;text-align:center;font-family:Bangers;font-weight:400;font-size:11pt;color:#777}}
 .flow{{position:absolute;left:{th["margin"]}pt;right:{th["margin"]}pt;top:{th["margin"]}pt;bottom:{th["margin"] + FOOTER_H}pt;overflow:hidden;display:flex;flex-direction:column;gap:8pt}}
@@ -1584,12 +1585,17 @@ def cmd_sheets(args) -> int:
     pdf = root / "build" / "comic.pdf"
     tmp = root / "review" / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
-    dpi = 150
+    dpi = 200
     s = dpi / 72
     subprocess.run(["pdftoppm", "-r", str(dpi), "-png", str(pdf), str(tmp / "pg")], check=True)
     files = sorted(tmp.glob("pg-*.png"))
-    font = ImageFont.load_default(size=14)
+    label_font = FONT_DIR / FONT_FILES["Comic Neue Bold"][0]
+    if label_font.exists():
+        font = ImageFont.truetype(str(label_font), 15)
+    else:
+        font = ImageFont.load_default(size=14)
     tiles = []
+    tails = []
     for P in geom["pages"]:
         panels = {p["id"]: p["rect"] for p in P["panels"]}
         page_img = Image.open(files[P["index"]]).convert("RGB")
@@ -1624,17 +1630,40 @@ def cmd_sheets(args) -> int:
                 font=font,
             )
             tiles.append(tile)
+            if it.get("tip"):
+                # Unscaled close-up of the tail's last two thirds, where wrong tips show.
+                bx, by = (r[0] + r[2]) / 2, (r[1] + r[3]) / 2
+                cx = (2 * it["tip"][0] + bx) / 3
+                cy = (2 * it["tip"][1] + by) / 3
+                h = TAIL_TILE_PT / 2
+                crop = page_img.crop(
+                    (int((cx - h) * s), int((cy - h) * s), int((cx + h) * s), int((cy + h) * s))
+                )
+                d = ImageDraw.Draw(crop)
+                d.rectangle([0, 0, crop.width, 20], fill="black")
+                d.text((4, 2), f"{it['id']}{sp} {it['text'][:40]}", fill="yellow", font=font)
+                tails.append(crop)
     out = root / "review" / "sheets"
     out.mkdir(parents=True, exist_ok=True)
-    for old in out.glob("bubbles-*.png"):
+    for old in [*out.glob("bubbles-*.png"), *out.glob("tails-*.png")]:
         old.unlink()
     for k in range(0, len(tiles), 6):
         sheet = Image.new("RGB", (3 * 522, 2 * 454), "#444")
         for j, t in enumerate(tiles[k : k + 6]):
             sheet.paste(t, ((j % 3) * 522, (j // 3) * 454))
         sheet.save(out / f"bubbles-{k // 6 + 1:02d}.png")
+    if tails:
+        tw, th = tails[0].size
+        for k in range(0, len(tails), 6):
+            sheet = Image.new("RGB", (3 * (tw + 4), 2 * (th + 4)), "#444")
+            for j, t in enumerate(tails[k : k + 6]):
+                sheet.paste(t, ((j % 3) * (tw + 4), (j // 3) * (th + 4)))
+            sheet.save(out / f"tails-{k // 6 + 1:02d}.png")
     shutil.rmtree(tmp, ignore_errors=True)
-    print(f"{len(tiles)} bubbles on {(len(tiles) + 5) // 6} sheet(s) in {out}")
+    n = (len(tiles) + 5) // 6
+    print(
+        f"{len(tiles)} bubbles on {n} sheet(s) in {out}: bubbles-NN.png (context), tails-NN.png (tail close-ups)"
+    )
     return 0
 
 

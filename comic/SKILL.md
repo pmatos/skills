@@ -192,12 +192,29 @@ and the panel and item count from 0 in the order they appear in
 correct, or whether the story makes sense. Do all of the following, using the
 checklist in [review](references/review.md):
 
-1. **Bubble sheets (mandatory).** Run `check` first, then `sheets DIR`. Look at
-   every tile. Each tile shows a bubble, its tail and 80pt of the panel around
-   them, so the speaker is in view. The tip must end just outside the right
-   speaker's mouth or face. Never judge a tail from a close-up of its tip
-   alone: a close-up cannot show a tail that points at empty air. If a tile
-   cuts the speaker off, run `sheets DIR --margin 120`.
+1. **Tail review (mandatory, one verdict per bubble).** Run `check` first,
+   then `sheets DIR`. It writes two kinds of sheet:
+   - `bubbles-NN.png` shows each bubble with its speaker, so you can see who
+     the tail points at. If a tile cuts the speaker off, run
+     `sheets DIR --margin 120`.
+   - `tails-NN.png` shows each tail end at full size, so you can see exactly
+     where the tip lands and what the tail passes over.
+
+   Read every sheet of both kinds, one image per Read and at its own size.
+   Never shrink sheets or join several into one image: a tip then shrinks to a
+   few pixels, and wrong tails look fine. Then write one line per bubble into
+   `review/review-notes.md`, such as `p9/0/3 jules: tip in front of mouth,
+   tail clear: OK`. A bubble with no verdict line has not been reviewed. A
+   tail fails when any of these is true:
+   - the tip ends on hair, a hat, the top of the head, the neck or the body
+   - the tip ends in empty air more than about 15pt from the face
+   - the tip sits nearer to another person's face than to the speaker's
+   - the tail crosses any face or hair on its way, including the speaker's
+
+   To fix a tail, move the bubble, not only `to`. The tail leaves the bubble
+   about 50pt in from a corner, so put the bubble on the speaker's mouth side.
+   Then the tail can reach the mouth without crossing the head. After the fix,
+   run `check` and `sheets` again and read the changed tiles again.
 2. **Page by page.** Run `pages DIR` and look at every page at 110 dpi or more.
    Check each one against the full checklist: story and flow, facts, drawings,
    emblems, lettering, numbering and quizzes. Look at the answer key too.

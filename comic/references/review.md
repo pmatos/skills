@@ -62,9 +62,13 @@ wrong, and the fix, and keep a status per finding.
 
 ### Lettering
 
-- [ ] On the bubble sheets: does every tip end just outside the **right**
-  speaker's mouth or face? Not on a nose, a hat or the hair, and not in empty
-  air beside the head.
+- [ ] On the `tails-NN.png` sheets, read at full size: does every tip end
+  just outside the **right** speaker's mouth or face? Not on a nose, a hat,
+  the hair, the neck or the body, and not in empty air beside the head.
+- [ ] Does every tail reach its tip without crossing a face or hair, including
+  the speaker's own?
+- [ ] Is every tip nearer to its speaker's face than to anyone else's?
+- [ ] Does `review-notes.md` have one verdict line for every bubble?
 - [ ] Does no bubble cover a face or the key object?
 - [ ] Is the reading order natural in every panel and across each page?
 - [ ] Do captions avoid covering faces, and do they sit in calm areas?
@@ -116,7 +120,8 @@ fixed tends to confirm it.
 You are reviewing a finished comic book for <reader age> readers in <language>.
 Read <project>/brief.md (what was promised) and <project>/facts.md (the facts
 the comic may use). Then look at every image in <project>/review/pages/ in
-order, and at every tile in <project>/review/sheets/. Report problems only,
+order, and at every sheet in <project>/review/sheets/, one image at a time
+at its own size. Report problems only,
 each with its page number, what is wrong, and why it matters to the reader.
 Look hard for these:
 - story: time jumping backwards, captions that describe later outcomes,
@@ -126,7 +131,8 @@ Look hard for these:
 - drawings: wrong or duplicated flags, sashes or badges, text inside
   pictures, extra limbs, characters who change appearance, pictures that
   contradict their captions
-- lettering: a speech-bubble tail that ends on a nose, a hat or empty air
+- lettering: a speech-bubble tail that ends on a nose, a hat, the hair or
+  empty air, or that crosses a face on its way, or ends nearer someone else
   instead of just outside the speaker's mouth, bubbles over faces, a wrong
   reading order, labels on lines or outside their area
 - structure: duplicate or skipped chapter or page numbers, quiz questions the

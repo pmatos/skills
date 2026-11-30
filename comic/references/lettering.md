@@ -36,6 +36,11 @@ know where any mouth is.
 - The target must be clearly outside the bubble. If the bubble covers the
   speaker's head, the tail has nowhere to go, and `check` reports `inside`.
 - The tail must not cross another bubble or a caption. Move one of them.
+- The tail must not cross any face or hair, the speaker's included. The tail
+  leaves the bubble about 50pt in from a corner, so a bubble straight above a
+  head sends its tail through the hair. Put the bubble on the side the speaker
+  faces, and a little to that side, so the tail reaches the mouth from the
+  front.
 - Keep the bubble at least 2% inside the panel border, and away from the panel
   edge on the speaker's side.
 
@@ -79,6 +84,8 @@ the top or bottom edge otherwise. Its tip ends exactly at `to`.
 | The tail outline poked into the bubble | Fixed by the single-outline drawing |
 | The tail ended on a nose, a hat or the forehead | Bubble sheets plus the rule "just outside, mouth side" |
 | The tail pointed at empty air beside the speaker | Bubble sheets (the wide tiles show bubble and speaker together) |
+| The tail crossed the speaker's hair or face on its way to the mouth | `tails-NN.png` close-ups, read at full size, plus one verdict line per bubble |
+| The tip ended nearer to a background face than to the speaker | `tails-NN.png` close-ups |
 | The bubble sat on the speaker's head (no tail possible) | `check`: tail `inside` |
 | The bubble was too far from the speaker | `check`: tail capped |
 | Row heights changed and every tail moved off its mouth | Prevented: `to` is in image fractions |
