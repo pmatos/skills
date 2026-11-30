@@ -350,3 +350,80 @@ def test_ratings_without_outfits_are_rejected(project, tmp_path_factory):
     write_json(f, {"schema": "lookbook-ratings/1"})
     with pytest.raises(SystemExit, match="not a lookbook ratings export"):
         lb.main(["ratings", str(project), str(f)])
+
+
+def test_render_sets_the_page_title(project):
+    payload = lb.build_payload(lb.Project(project), with_images=False)
+    payload["config"]["title"] = "Sam's <winter> lookbook"
+    assert "<title>Sam's &lt;winter&gt; lookbook</title>" in lb.render(payload)
+
+
+def test_share_strips_the_skeleton_and_lists_every_file(project, tmp_path_factory):
+    (project / "web/looks").mkdir(parents=True)
+    (project / "web/looks/CA1_front.jpg").write_bytes(b"x")
+    (project / "web/items").mkdir()
+    (project / "web/items/1.jpg").write_bytes(b"x")
+    (project / "dashboard.html").write_text(
+        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        '<meta name="viewport" content="width=device-width">\n<title>T</title>\n</head>\n'
+        "<body>\n<main>m</main>\n</body>\n</html>\n"
+    )
+    out = tmp_path_factory.mktemp("share")
+    lb.main(["share", str(project), str(out)])
+    page = (out / "index.html").read_text()
+    assert page.startswith("<title>T</title>")
+    for tag in ("<!doctype", "<html", "<head", "<body", "<meta", "</body>"):
+        assert tag not in page.lower()
+    files = [f["path"] for f in json.loads((out / "files.json").read_text())]
+    assert files == ["web/items/1.jpg", "web/looks/CA1_front.jpg"]
+
+
+def test_share_refuses_a_folder_inside_the_project(project):
+    (project / "web").mkdir()
+    (project / "dashboard.html").write_text("<title>T</title>")
+    with pytest.raises(SystemExit, match="outside the project"):
+        lb.main(["share", str(project), str(project / "share")])
+
+
+def test_items_from_other_shops_keep_their_links(project):
+    tsv = project / "data/items.tsv"
+    tsv.write_text(
+        tsv.read_text()
+        + "6\tEdikted\tKnit jumper\tgrey\t40\thttps://edikted.com/products/knit-grey\t"
+        + "https://cdn.shopify.com/s/files/knit.jpg\n"
+    )
+    p = lb.Project(project)
+    it = lb.item_payload(p, 6)
+    assert it["url"] == "https://edikted.com/products/knit-grey"
+    assert it["shop"] == "Edikted"
+    assert lb.image_url(p.item(6)) == "https://cdn.shopify.com/s/files/knit.jpg"
+    z = lb.item_payload(p, 1)
+    assert z["url"] == "https://en.zalando.de/slug-1.html"
+    assert z["shop"] == "Zalando"
+
+
+def test_separate_items_stay_out_of_the_outfit_total(project):
+    (project / "data/notes.json").write_text(json.dumps({"3": {"separate": True}}))
+    fe1 = next(
+        o for o in lb.build_payload(lb.Project(project), False)["outfits"] if o["id"] == "FE1"
+    )
+    assert fe1["total"] == 59.98
+    assert fe1["extra"] == 89.0
+
+
+def test_layer_adds_one_photo_with_the_layer_on_top(project):
+    outfits = json.loads((project / "data/outfits.json").read_text())
+    outfits[1]["layer"] = [4]
+    outfits[1]["layer_styling"] = "The jacket is worn open."
+    (project / "data/outfits.json").write_text(json.dumps(outfits))
+    p = lb.Project(project)
+    assert p.jobs(["FE1"]) == ["FE1_front", "FE1_threequarter", "FE1_layer"]
+    fe1 = p.outfits[1]
+    assert p.job_spec("FE1_layer") == (fe1, "front", True)
+    plain = lb.edit_prompt(p, fe1, "front", Path("x.png"))
+    layered = lb.edit_prompt(p, fe1, "front", Path("x.png"), layered=True)
+    assert "Suede jacket" not in plain and lb.NO_OUTER in plain
+    assert "Panel 4: the jacket — Beta Suede jacket" in layered
+    assert lb.NO_OUTER not in layered and "The jacket is worn open." in layered
+    items = next(o for o in lb.build_payload(p, False)["outfits"] if o["id"] == "FE1")["items"]
+    assert [i["id"] for i in items] == [1, 5, 3, 4]

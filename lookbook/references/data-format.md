@@ -38,6 +38,7 @@ The whole folder is private. Keep it out of any repository that gets pushed.
 | `poses` | Map from pose name to a sentence that describes the pose. There must be a `photos/<pose>.jpg` for each pose. |
 | `keep` | What must stay as in the base photo. |
 | `rules` | List of sentences that every try-on prompt adds. |
+| `layer_pose` | Optional. The pose whose base photo the `<id>_layer` photos use. The default is the first pose. |
 | `base_note` | One sentence about the base photos, such as "The house slippers are replaced by the shoes." |
 | `footer` | Where and when prices were read. |
 | `previous_round` | Relative link to the archived dashboard of the last round. |
@@ -50,7 +51,7 @@ Tab-separated, with this header row (the columns are separated by tabs):
 id  brand  name  colour  price  slug  img
 ```
 
-`price` is a plain number. `slug` is the product path without the domain. `img` is the CDN path after `/spp-media-p1/`. See `zalando.md`.
+`price` is a plain number. For a Zalando product, `slug` is the product path without the domain, and `img` is the CDN path after `/spp-media-p1/`. See `zalando.md`. For a product from another shop, `slug` is the full product link and `img` the full image URL, both starting with `https://`. See `other-shops.md`.
 
 The name decides the garment word in the prompt, such as "jumper", "jeans" or "trainers". If a name has no common garment word, add one, for example "Ribbed knit jumper" instead of "Ribbed knit".
 
@@ -61,6 +62,8 @@ The name decides the garment word in the prompt, such as "jumper", "jeans" or "t
 ```
 
 Both fields are optional. The dashboard shows `size` as "order …" and `note` below the product.
+
+Set `"separate": true` on an item that has its own budget, such as a winter jacket when the budget limit is for the rest of the outfit. The dashboard leaves it out of the outfit total and shows its price on a separate line.
 
 ## outfits.json
 
@@ -83,6 +86,7 @@ Both fields are optional. The dashboard shows `size` as "order …" and `note` b
 - `basics` is optional. Set it to `true` when the outfit uses the shared basics.
 - `hidden: true` keeps an outfit off the dashboard but still builds its prompts and try-on photos. A hidden outfit needs only `id`, `items` and `styling`.
 - `show_basics: true` puts every shared basic on the sheet, including the ones with `in_photo: false`. Use it with `hidden` for the photo that shows the basics together.
+- `layer` is optional: a list of item ids, such as a winter jacket, worn only in one extra photo, `<id>_layer`. The usual photos show the outfit without the layer, and their prompts say that no coat or jacket is worn. `layer_styling` adds a sentence to that extra photo's prompt, such as "The jacket is worn open." The dashboard lists the layer items with the outfit.
 
 ## basics.json
 

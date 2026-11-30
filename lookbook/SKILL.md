@@ -1,6 +1,6 @@
 ---
 name: lookbook
-description: This skill should be used when the user asks to "pick outfits for me", "find clothes that suit my colouring", "do a colour analysis from my photos", "build a lookbook", "style my partner", "choose outfits on Zalando", "show me wearing these clothes", "make a wardrobe dashboard", or wants outfits chosen from Zalando for a real person from their photos and preferences, with try-on photos of that person and a dashboard where they rate the looks. Also handles a next round built from the exported ratings, including shared basics such as one coat and one pair of shoes for every outfit. Zalando only. Also triggered by the /lookbook command.
+description: This skill should be used when the user asks to "pick outfits for me", "find clothes that suit my colouring", "do a colour analysis from my photos", "build a lookbook", "style my partner", "choose outfits on Zalando", "show me wearing these clothes", "make a wardrobe dashboard", or wants outfits chosen from Zalando for a real person from their photos and preferences, with try-on photos of that person and a dashboard where they rate the looks. Also handles a next round built from the exported ratings, including shared basics such as one coat and one pair of shoes for every outfit. Works with Zalando and with Shopify shops such as Edikted. Also triggered by the /lookbook command.
 argument-hint: "[project dir] [new | next-round]"
 user-invocable: true
 allowed-tools:
@@ -22,7 +22,7 @@ python3 "${CLAUDE_SKILL_DIR}/scripts/lookbook.py" <command> <project-dir> ...
 |---|---|
 | `init` | Creates the project folder, `lookbook.json` and empty data files. |
 | `check` | Validates the data files and lists missing photos or product images. |
-| `images` | Downloads missing product images from the Zalando image CDN. |
+| `images` | Downloads missing product images from the shop image CDNs. |
 | `prompts [IDS]` | Builds one product sheet per outfit and one edit prompt per pose. |
 | `tryon [JOBS] --parallel N` | Runs the Codex edits that have no output yet. |
 | `reject JOBS` | Moves bad try-on images to `archive/rejected/` so they are redone. |
@@ -95,6 +95,8 @@ Follow `references/zalando.md`. In short:
 - Record the price of the size to order. A card that says "From" shows the cheapest size.
 - Look at candidate images before you choose. Names and colour labels are unreliable.
 
+For a Shopify shop such as Edikted, follow `references/other-shops.md` instead.
+
 Add each chosen product to `data/items.tsv`, with the size to order and any caveat in `data/notes.json`. Run `images` to download the product photos.
 
 ### 5. Build the outfits
@@ -105,13 +107,14 @@ Write `data/outfits.json`. For each outfit, give the category, a short name, the
 - Obey every hard limit from the intake in every outfit.
 - Keep three or four products in an outfit, top to toe, shoes included. The product sheet becomes hard to read with more.
 - Reuse good pieces across outfits, and say so in `why`.
+- If the user wants an outfit also shown under a coat or jacket, list that piece in `layer`. It gets one extra photo with the layer on top. If the budget leaves the piece out, set `separate` in `notes.json`.
 - Check that one category does not repeat the same idea.
 
 Run `check` and fix every problem it lists.
 
 ### 6. Try-on photos
 
-Run `prompts`, then read one generated prompt in full to check it. Look at all the product sheets together in one montage, and replace any close-up or lifestyle photo with a plainer product image. Ask the consent question from the ground rules if it has not been asked this session.
+Run `prompts`, then read one generated prompt in full to check it. Run `review` and look at `review/sheets.jpg`, which shows every product sheet. Replace any lifestyle photo, or any photo that shows a different colour or print from the product name, with a plainer product image. Ask the consent question from the ground rules if it has not been asked this session.
 
 Run one outfit first and review it, so that a problem with the base photos shows up before the whole batch. Then run the rest:
 
@@ -119,9 +122,9 @@ Run one outfit first and review it, so that a problem with the base photos shows
 python3 "${CLAUDE_SKILL_DIR}/scripts/lookbook.py" tryon <dir> --parallel 4
 ```
 
-Each job takes a few minutes, so run it in the background. If the run stops, for example at a shell time limit, start it again: `tryon` skips jobs that are done. Each job sends exactly three images to Codex: the base photo, the face crop and the product sheet. Codex's image tool accepts only a few reference images, and extra images get dropped or merged unpredictably.
+Each job takes a few minutes, so run it in the background. If the run stops, for example at a shell time limit, start it again: `tryon` skips jobs that are done. To wait for it, poll `pgrep -f '[l]ookbook.py tryon'`. The brackets keep the pattern from matching the waiting shell's own command line. Use the same brackets with `pkill -f`. Each job sends exactly three images to Codex: the base photo, the face crop and the product sheet. Codex's image tool accepts only a few reference images, and extra images get dropped or merged unpredictably.
 
-Then review every image, following `references/tryon.md`. Check the face at crop scale, the colours, the fit and every rule, and look for extra clothes that should not be there. For a bad image, make the `styling` text in `outfits.json` more precise, then run `reject`, `prompts` and `tryon` for that job again. Never accept a result where the face differs from the person.
+Then run `review` again and look at the `review/tryon-*.jpg` montages, one per category. Review every image, following `references/tryon.md`. Check the face at crop scale, the colours, the fit and every rule, and look for extra clothes that should not be there. For a bad image, make the `styling` text in `outfits.json` more precise, naming a surface such as sequins or metallic foil in it as well, since one named only in the product can come out plain, then run `reject`, `prompts` and `tryon` for that job again. Never accept a result where the face differs from the person.
 
 ### 7. Dashboard
 
@@ -140,7 +143,7 @@ Tell the user what the dashboard offers:
 
 Ratings stay in the browser that the person rated in. They should use one browser and then save the file.
 
-If the user asks for a link to share, publish the dashboard as a claude.ai Artifact. Copy `dashboard.html` and `web/` into a scratch folder, and remove the doctype, `html`, `head` and `body` tags and the charset and viewport tags, because the Artifact adds its own. Publish with `web/` as supporting files and the `downloads` capability, which the "Save ratings to a file" button uses there. The Artifact starts private: tell the user to share it from its Share menu, and that everyone with the link sees the photos.
+If the user asks for a link to share, publish the dashboard as a claude.ai Artifact. Run `share <dir> <scratch folder>`, which writes a copy without the tags that the Artifact adds itself, plus `files.json`. Publish `index.html` with `root` set to the scratch folder, every entry of `files.json` as `files`, and the `downloads` capability, which the "Save ratings to a file" button uses there. The Artifact starts private: tell the user to share it from its Share menu, and that everyone with the link sees the photos.
 
 ### 8. Next round
 

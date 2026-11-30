@@ -481,8 +481,9 @@ What it does:
 - Builds outfits, then makes try-on photos by editing the person's own photos with the Codex CLI. Each edit gets exactly three images: the base photo, a face crop and a numbered product sheet. It never generates a person from scratch.
 - Builds a self-contained `dashboard.html` with the palette, every outfit with its photos and product links, star ratings, favourites, a shopping summary and a "Save ratings to a file" button.
 - Runs a next round from the saved ratings, and can give every outfit the same coat and shoes, so that those are bought once.
+- Also shops Shopify stores such as Edikted. An outfit can get an extra photo with a winter jacket on top, and pieces such as that jacket can sit outside the outfit budget.
 
-The photos never leave the machine except to Codex. The skill asks for consent in every session before sending them, and it never publishes the dashboard.
+The photos never leave the machine except to Codex. The skill asks for consent in every session before sending them. It publishes the dashboard only when the user asks for a link, and then as a private claude.ai Artifact that the user shares from its Share menu.
 
 Trigger phrases: `pick outfits for me`, `build a lookbook`, `do a colour analysis from my photos`, `choose outfits on Zalando`.
 

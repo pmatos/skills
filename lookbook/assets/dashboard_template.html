@@ -102,7 +102,8 @@ ul.items{list-style:none;margin:0;padding:0;display:grid;gap:10px}
 .item .note{color:var(--accent2);font-size:.8rem}
 .item .p{text-align:right;font-size:.9rem;white-space:nowrap}
 .item .p a{display:block;font-size:.82rem}
-.total{display:flex;justify-content:space-between;border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:.92rem}
+.total{display:flex;justify-content:space-between;gap:12px;border-top:1px solid var(--line);margin-top:12px;padding-top:10px;font-size:.92rem}
+.total.extra{border-top:0;margin-top:2px;padding-top:0;color:var(--muted)}
 textarea.notes{width:100%;margin-top:14px;min-height:54px;resize:vertical;border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--ink);padding:8px 10px;font:inherit;font-size:.9rem}
 .empty{padding:60px 0;color:var(--muted);max-width:50ch}
 
@@ -215,7 +216,7 @@ const notes = store.get('notes', {});
 const money = new Intl.NumberFormat('en', {style:'currency', currency:C.currency || 'EUR'});
 const eur = n => money.format(n);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const SHOP = 'View on Zalando';
+const shopLink = i => `View on ${esc(i.shop || 'Zalando')}`;
 const whose = WHO ? esc(WHO) + "'s" : 'Your';
 const wearer = WHO ? esc(WHO) : 'The person';
 
@@ -262,7 +263,7 @@ function renderBasics(){
           <div class="t"><strong>${esc(i.brand)}</strong> ${esc(i.name)}</div>
           <div class="meta">${esc(i.colour)}${i.size?' · order '+esc(i.size):''} · ${eur(i.price)}</div>
           ${i.why ? `<p class="why">${esc(i.why)}</p>` : ''}
-          <a href="${esc(i.url)}" target="_blank" rel="noopener">${SHOP}</a></div></div>`).join('')}</div>
+          <a href="${esc(i.url)}" target="_blank" rel="noopener">${shopLink(i)}</a></div></div>`).join('')}</div>
     <p class="capsule">${B.capsule.outfits===1 ? 'The one outfit that shares them uses' : `The ${B.capsule.outfits} outfits that share them use`} ${B.capsule.count} different pieces, basics included. Buying every piece once would cost ${eur(B.capsule.sum)}.</p>`;
 }
 
@@ -280,13 +281,13 @@ function starRow(id){
 
 function card(o){
   const img = o.looks.length
-    ? `<div class="pair">${o.looks.map((l,k) => `<button data-zoom="${esc(o.id)}" data-k="${k}" aria-label="Enlarge ${esc(o.name)}, ${l.pose} view"><img src="${l.src}" width="${l.w}" height="${l.h}" alt="${wearer} wearing ${esc(o.name)}, ${l.pose} view" loading="lazy"></button>`).join('')}</div><figcaption>${whose} own photos, edited to show this outfit.</figcaption>`
+    ? `<div class="pair">${o.looks.map((l,k) => `<button data-zoom="${esc(o.id)}" data-k="${k}" aria-label="Enlarge ${esc(o.name)}, ${esc(l.pose)}"><img src="${l.src}" width="${l.w}" height="${l.h}" alt="${wearer} wearing ${esc(o.name)}, ${esc(l.pose)}" loading="lazy"></button>`).join('')}</div><figcaption>${whose} own photos, edited to show this outfit.</figcaption>`
     : `<div class="pending">The photos for this outfit are still being made.</div>`;
   const items = o.items.map(i => `
     <li class="item">
       <img src="${i.img}" alt="" loading="lazy">
       <div class="t"><span class="b">${esc(i.brand)}</span> ${esc(i.name)}<div class="meta">${esc(i.colour)}${i.size?' · order '+esc(i.size):''}</div>${i.note?`<div class="note">${esc(i.note)}</div>`:''}</div>
-      <div class="p">${eur(i.price)}<a href="${esc(i.url)}" target="_blank" rel="noopener">${SHOP}</a></div>
+      <div class="p">${eur(i.price)}<a href="${esc(i.url)}" target="_blank" rel="noopener">${shopLink(i)}</a></div>
     </li>`).join('');
   const shared = o.basics && DATA.basics;
   const thinks = WHO ? `what ${esc(WHO)} thinks of it` : 'what you think of it';
@@ -300,7 +301,8 @@ function card(o){
       <p class="styling">How to wear it: ${esc(o.styling)}</p>
       <ul class="items">${items}</ul>
       ${shared ? `<p class="with">${DATA.basics.items.map(b=>`<img src="${b.img}" alt="">`).join('')}<span>${esc(DATA.basics.with)}</span></p>` : ''}
-      <div class="total"><span>${shared ? 'Total, without the shared basics' : 'Total for the outfit'}</span><strong>${eur(o.total)}</strong></div>
+      <div class="total"><span>${shared ? 'Total, without the shared basics' : o.extra ? 'Total for the outfit, without its own-budget items' : 'Total for the outfit'}</span><strong>${eur(o.total)}</strong></div>
+      ${o.extra ? `<div class="total extra"><span>Plus, on its own budget: ${esc(o.items.filter(i=>i.separate).map(i=>i.name).join(', '))}</span><strong>${eur(o.extra)}</strong></div>` : ''}
       <textarea class="notes" data-notes="${esc(o.id)}" placeholder="Notes, e.g. ${thinks}" aria-label="Notes for ${esc(o.name)}">${esc(notes[o.id]||'')}</textarea>
     </div>
   </article>`;
@@ -397,7 +399,7 @@ document.addEventListener('click', e => {
   else if(t.dataset.fav){ const id=t.dataset.fav; favs[id]=!favs[id]; store.set('favs',favs);
     t.setAttribute('aria-pressed', favs[id]); t.textContent = favs[id]?'♥ Favourite':'♡ Add to favourites'; renderShortlist(); }
   else if(t.dataset.zoom){ const o=DATA.outfits.find(x=>x.id===t.dataset.zoom), l=o.looks[+t.dataset.k];
-    openBox(l.src, t.querySelector('img').alt, `${o.cat}: ${o.name} (${l.pose} view)`); }
+    openBox(l.src, t.querySelector('img').alt, `${o.cat}: ${o.name} (${l.pose})`); }
   else if(t.dataset.basics){ openBox(DATA.basics.photo.src, t.querySelector('img').alt, 'The shared basics'); }
   else if(t.id==='fFav'){ state.fav=!state.fav; t.setAttribute('aria-pressed',state.fav); renderList(); }
   else if(t.id==='fUnrated'){ state.unrated=!state.unrated; t.setAttribute('aria-pressed',state.unrated); renderList(); }

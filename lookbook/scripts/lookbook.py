@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import html as htmllib
 import http.client
 import json
 import re
@@ -194,7 +195,7 @@ class Project:
         except KeyError:
             raise LookbookError(f"item {iid} is used but missing from data/items.tsv") from None
 
-    def sheet_items(self, outfit: dict) -> list:
+    def sheet_items(self, outfit: dict, layered: bool = False) -> list:
         basics = self.basics.get("items", [])
         if outfit.get("show_basics"):
             extra = [b["id"] for b in basics]
@@ -202,7 +203,7 @@ class Project:
             extra = [b["id"] for b in basics if b.get("in_photo")]
         else:
             extra = []
-        own = list(outfit.get("items", []))
+        own = list(outfit.get("items", [])) + (list(outfit.get("layer", [])) if layered else [])
         have = {str(i) for i in own}
         return own + [i for i in extra if str(i) not in have]
 
@@ -213,11 +214,35 @@ class Project:
             not b.get("in_photo") for b in self.basics.get("items", [])
         )
 
+    def layer_pose(self) -> str:
+        poses = list(self.config["poses"])
+        return self.config.get("layer_pose") or poses[0]
+
+    def outfit_jobs(self, outfit: dict) -> list[tuple[str, str, bool]]:
+        # (job id, base photo pose, worn with the outfit's layer). An outfit with a
+        # `layer` gets one extra photo, `<id>_layer`, that adds the layer on top.
+        oid = outfit["id"]
+        out = [(f"{oid}_{pose}", pose, False) for pose in self.config["poses"]]
+        if outfit.get("layer"):
+            out.append((f"{oid}_layer", self.layer_pose(), True))
+        return out
+
     def jobs(self, outfit_ids=None) -> list[str]:
-        ids = [
-            o["id"] for o in self.outfits if "id" in o and (not outfit_ids or o["id"] in outfit_ids)
+        return [
+            jid
+            for o in self.outfits
+            if "id" in o and (not outfit_ids or o["id"] in outfit_ids)
+            for jid, _, _ in self.outfit_jobs(o)
         ]
-        return [f"{oid}_{pose}" for oid in ids for pose in self.config["poses"]]
+
+    def job_spec(self, jid: str) -> tuple[dict, str, bool]:
+        oid = jid.split("_", 1)[0]
+        for o in self.outfits:
+            if o.get("id") == oid:
+                for j, pose, layered in self.outfit_jobs(o):
+                    if j == jid:
+                        return o, pose, layered
+        raise LookbookError(f"unknown job id: {jid}")
 
     def check_jobs(self, jobs) -> None:
         known = set(self.jobs())
@@ -249,7 +274,7 @@ def problems(p: Project) -> list[str]:
             out.append(f"outfit {oid}: category '{o.get('cat')}' is not in lookbook.json")
         if "_" in str(oid):
             out.append(f"outfit {oid}: ids must not contain '_'")
-        for iid in o.get("items", []):
+        for iid in [*o.get("items", []), *o.get("layer", [])]:
             if str(iid) not in p.items:
                 out.append(f"outfit {oid}: item {iid} is missing from data/items.tsv")
     for b in p.basics.get("items", []):
@@ -270,6 +295,10 @@ def problems(p: Project) -> list[str]:
                 out.append(
                     f"palette {group}: '{s.get('name', '?')}' needs a hex colour like #5E6B2F"
                 )
+    if p.config.get("layer_pose") and p.config["layer_pose"] not in p.config["poses"]:
+        out.append(f"lookbook.json: layer_pose '{p.config['layer_pose']}' is not one of the poses")
+    if "layer" in p.config["poses"]:
+        out.append("lookbook.json: 'layer' is reserved for layered photos; rename that pose")
     for pose in p.config["poses"]:
         if not p.path("photos", f"{pose}.jpg").exists():
             out.append(f"photos/{pose}.jpg is missing (one base photo per pose)")
@@ -335,6 +364,22 @@ def cmd_check(args) -> None:
         sys.exit(1)
 
 
+def item_url(p: Project, it: dict) -> str:
+    # Zalando items store the path; items from other shops store the full link.
+    slug = it["slug"]
+    return slug if slug.startswith("https://") else f"https://{p.config['domain']}/{slug}"
+
+
+def image_url(it: dict) -> str:
+    img = it["img"]
+    return img if img.startswith("https://") else CDN.format(img=img)
+
+
+def shop_name(url: str) -> str:
+    host = re.sub(r"^www\.|^[a-z]{2}\.(?=zalando)", "", url.split("/")[2])
+    return host.split(".")[0].capitalize()
+
+
 def cmd_images(args) -> None:
     p = Project(Path(args.dir))
     p.path("products").mkdir(exist_ok=True)
@@ -343,7 +388,7 @@ def cmd_images(args) -> None:
         dst = p.path("products", f"{iid}.jpg")
         if dst.exists() or not it.get("img"):
             continue
-        req = urllib.request.Request(CDN.format(img=it["img"]), headers={"User-Agent": "lookbook"})
+        req = urllib.request.Request(image_url(it), headers={"User-Agent": "lookbook"})
         tmp = dst.with_suffix(".part")
         try:
             with urllib.request.urlopen(req, timeout=30) as r, tmp.open("wb") as f:
@@ -359,9 +404,9 @@ def cmd_images(args) -> None:
         raise LookbookError("could not download items: " + ", ".join(failed))
 
 
-def outfit_lines(p: Project, outfit: dict) -> str:
+def outfit_lines(p: Project, outfit: dict, layered: bool = False) -> str:
     out = []
-    for k, iid in enumerate(p.sheet_items(outfit)):
+    for k, iid in enumerate(p.sheet_items(outfit, layered)):
         it = p.item(iid)
         out.append(
             f"- Panel {k + 1}: the {garment(it['name'])} — {it['brand']} {it['name']}, colour {it['colour']}."
@@ -369,32 +414,35 @@ def outfit_lines(p: Project, outfit: dict) -> str:
     return "\n".join(out)
 
 
-def edit_prompt(p: Project, outfit: dict, pose: str, out: Path) -> str:
+def edit_prompt(p: Project, outfit: dict, pose: str, out: Path, layered: bool = False) -> str:
     rules = list(p.config["rules"])
     if p.config["base_note"]:
         rules.append(p.config["base_note"])
     if any("tights" in p.item(i)["name"].lower() for i in outfit["items"]):
         rules.append("The legs show the tights from the product sheet.")
-    if p.hides_basics(outfit):
+    if p.hides_basics(outfit) or (outfit.get("layer") and not layered):
         own_outer = any(garment(p.item(i)["name"]) in OUTER for i in outfit["items"])
         rules.append(NO_OTHER_OUTER if own_outer else NO_OUTER)
+    styling = outfit["styling"]
+    if layered and outfit.get("layer_styling"):
+        styling = f"{styling} {outfit['layer_styling']}"
     return EDIT_PROMPT.format(
         keep=p.config["keep"],
         pose=p.config["poses"][pose],
-        lines=outfit_lines(p, outfit),
-        styling=outfit["styling"],
+        lines=outfit_lines(p, outfit, layered),
+        styling=styling,
         rules=" ".join(rules),
         out=out,
     )
 
 
-def build_sheet(p: Project, outfit: dict) -> Path:
-    ids = p.sheet_items(outfit)
+def build_sheet(p: Project, outfit: dict, layered: bool = False) -> Path:
+    ids = p.sheet_items(outfit, layered)
     files = [p.path("products", f"{i}.jpg") for i in ids]
     for f in files:
         if not f.exists():
             raise LookbookError(f"{f} is missing. Run `images` first.")
-    dst = p.path("sheets", f"{outfit['id']}.jpg")
+    dst = p.path("sheets", f"{outfit['id']}{'_layer' if layered else ''}.jpg")
     stamp = dst.with_suffix(".txt")
     manifest = " ".join(str(i) for i in ids) + "\n"
     if (
@@ -430,11 +478,12 @@ def cmd_prompts(args) -> None:
         chosen = not args.ids or o["id"] in args.ids
         if chosen:
             build_sheet(p, o)
-        for pose in p.config["poses"]:
-            jid = f"{o['id']}_{pose}"
+            if o.get("layer"):
+                build_sheet(p, o, layered=True)
+        for jid, pose, layered in p.outfit_jobs(o):
             out = p.path("tryon", f"{jid}.png")
             if chosen:
-                p.path("prompts", f"{jid}.txt").write_text(edit_prompt(p, o, pose, out))
+                p.path("prompts", f"{jid}.txt").write_text(edit_prompt(p, o, pose, out, layered))
             if not out.exists():
                 pending.append(jid)
     p.path("prompts", "pending.txt").write_text("".join(j + "\n" for j in pending))
@@ -442,7 +491,8 @@ def cmd_prompts(args) -> None:
 
 
 def codex_job(p: Project, jid: str) -> str:
-    oid, pose = jid.split("_", 1)
+    outfit, pose, layered = p.job_spec(jid)
+    oid = outfit["id"]
     out = p.path("tryon", f"{jid}.png")
     if out.exists():
         return f"SKIP {jid}"
@@ -453,7 +503,7 @@ def codex_job(p: Project, jid: str) -> str:
     for img in (
         p.path("photos", f"{pose}.jpg"),
         p.path("photos", "face.jpg"),
-        p.path("sheets", f"{oid}.jpg"),
+        p.path("sheets", f"{oid}{'_layer' if layered else ''}.jpg"),
     ):
         cmd += ["-i", str(img)]
     cmd += ["--", prompt.read_text()]
@@ -502,16 +552,19 @@ def item_payload(p: Project, iid) -> dict:
     if src.exists():
         magick_resize(src, p.path("web", "items", f"{iid}.jpg"), "320x480>", 80)
     n = p.notes.get(str(iid), {})
+    url = item_url(p, it)
     return {
         "id": iid,
         "brand": it["brand"],
         "name": it["name"],
         "colour": it["colour"],
         "price": float(it["price"]),
-        "url": f"https://{p.config['domain']}/{it['slug']}",
+        "url": url,
+        "shop": shop_name(url),
         "img": f"web/items/{iid}.jpg",
         "size": n.get("size", ""),
         "note": n.get("note", ""),
+        "separate": bool(n.get("separate")),
     }
 
 
@@ -541,13 +594,24 @@ def build_payload(p: Project, with_images: bool = True) -> dict:
         if o.get("hidden"):
             continue
         looks = []
-        for pose in poses:
-            lk = look_payload(p, f"{o['id']}_{pose}", bases[pose]) if with_images else None
+        for jid, pose, layered in p.outfit_jobs(o):
+            lk = look_payload(p, jid, bases[pose]) if with_images else None
             if lk:
-                looks.append({**lk, "pose": pose.replace("threequarter", "three-quarter")})
-        its = [item_payload(p, i) for i in o["items"]]
+                label = pose.replace("threequarter", "three-quarter") + " view"
+                if layered:
+                    label = f"with the {garment(p.item(o['layer'][0])['name'])}"
+                looks.append({**lk, "pose": label})
+        its = [item_payload(p, i) for i in [*o["items"], *o.get("layer", [])]]
+        own = [i for i in its if not i["separate"]]
+        extra = [i for i in its if i["separate"]]
         outfits.append(
-            {**o, "looks": looks, "items": its, "total": round(sum(i["price"] for i in its), 2)}
+            {
+                **o,
+                "looks": looks,
+                "items": its,
+                "total": round(sum(i["price"] for i in own), 2),
+                "extra": round(sum(i["price"] for i in extra), 2),
+            }
         )
     basics = None
     if p.basics.get("items"):
@@ -595,6 +659,8 @@ def render(payload: dict) -> str:
     html = TEMPLATE.read_text()
     if "/*__DATA__*/null" not in html:
         raise LookbookError("the dashboard template has no /*__DATA__*/null marker")
+    title = htmllib.escape(payload["config"].get("title") or "Lookbook", quote=False)
+    html = html.replace("<title>Lookbook</title>", f"<title>{title}</title>", 1)
     return html.replace("/*__DATA__*/null", data)
 
 
@@ -608,6 +674,66 @@ def cmd_dashboard(args) -> None:
     out.write_text(render(payload))
     n = sum(len(o["looks"]) for o in payload["outfits"])
     print(f"{out} written: {len(payload['outfits'])} outfits, {n} photos")
+
+
+def cmd_share(args) -> None:
+    # A claude.ai Artifact wraps the page in its own document, so the copy drops the
+    # doctype, html, head and body tags and the charset and viewport meta tags.
+    p = Project(Path(args.dir))
+    src = p.path("dashboard.html")
+    if not src.exists() or not p.path("web").is_dir():
+        raise LookbookError("run `dashboard` first")
+    out = Path(args.out)
+    if out.resolve() == p.root.resolve() or p.root.resolve() in out.resolve().parents:
+        raise LookbookError("the share folder must be outside the project folder")
+    page = re.sub(r"<!doctype html>\s*", "", src.read_text(), flags=re.I)
+    page = re.sub(r"</?(?:html|head|body)\b[^>]*>\s*", "", page)
+    page = re.sub(r'<meta (?:charset|name="viewport")[^>]*>\s*', "", page)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text(page)
+    shutil.copytree(p.path("web"), out / "web", dirs_exist_ok=True)
+    files = sorted(f.relative_to(out).as_posix() for f in (out / "web").rglob("*") if f.is_file())
+    (out / "files.json").write_text(json.dumps([{"path": f} for f in files]))
+    print(f"{out / 'index.html'} written with {len(files)} supporting files listed in files.json")
+
+
+def cmd_review(args) -> None:
+    p = Project(Path(args.dir))
+    out = p.path("review")
+    out.mkdir(exist_ok=True)
+    made = []
+    sheets = [
+        p.path("sheets", f"{o['id']}{suffix}.jpg")
+        for o in p.outfits
+        if "id" in o
+        for suffix in ("", "_layer")
+    ]
+    sheets = [f for f in sheets if f.exists()]
+    if sheets:
+        dst = out / "sheets.jpg"
+        run(
+            ["magick", "montage", "-label", "%t", *map(str, sheets), "-tile", "5x"]
+            + ["-geometry", "300x300+4+4", "-pointsize", "18", str(dst)]
+        )
+        made.append(dst)
+    for cat in p.config["categories"]:
+        shots = [
+            p.path("tryon", f"{jid}.png")
+            for o in p.outfits
+            if o.get("cat") == cat and not o.get("hidden")
+            for jid, _, _ in p.outfit_jobs(o)
+        ]
+        shots = [f for f in shots if f.exists()]
+        if shots:
+            dst = out / f"tryon-{slugify(cat)}.jpg"
+            run(
+                ["magick", "montage", "-label", "%t", *map(str, shots), "-tile", "10x"]
+                + ["-geometry", "260x390+2+2", "-pointsize", "18", str(dst)]
+            )
+            made.append(dst)
+    if not made:
+        raise LookbookError("no product sheets or try-on photos to review yet")
+    print("\n".join(str(m) for m in made))
 
 
 def load_ratings(path: Path) -> dict:
@@ -683,6 +809,15 @@ def main(argv=None) -> None:
     s.add_argument("dir")
     s.add_argument("jobs", nargs="+")
     s.set_defaults(fn=cmd_reject)
+
+    s = sub.add_parser("review", help="montage the product sheets and try-on photos for review")
+    s.add_argument("dir")
+    s.set_defaults(fn=cmd_review)
+
+    s = sub.add_parser("share", help="prepare a copy of the dashboard to publish as an Artifact")
+    s.add_argument("dir")
+    s.add_argument("out", help="a folder outside the project, e.g. in a scratch directory")
+    s.set_defaults(fn=cmd_share)
 
     s = sub.add_parser("ratings", help="import a ratings export from the dashboard")
     s.add_argument("dir")

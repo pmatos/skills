@@ -51,8 +51,8 @@ Filter by size in the path, then add a query:
 1. Collect candidate slugs from several searches.
 2. Run `zverifyAll` over them, then `zreport` with the sizes to order. Keep a product only if the person's size is in stock. A size that is close but not listed is not in stock.
 3. Read the material and fit. These matter for rules like "natural fibres only", for the season (a linen jacket in winter), and for the shape notes (slim fits).
-4. Look at the images with `zgrid` and a screenshot. Colour names such as "dark blue" or "berry" are unreliable, and some products are photographed on a model with other clothes.
-5. If a brand runs small or large, or reviews mention a fit problem, write the size advice in `notes.json`, for example "M or L; runs small".
+4. Look at the images with `zgrid` and a screenshot. If screenshots time out, download the card images with `curl` from the image CDN and montage them locally. Colour names such as "dark blue" or "berry" are unreliable: an "off-white" shirt can be a polka-dot print. Write the colour you see in `items.tsv`. Some products are photographed on a model with other clothes.
+5. If the product page or its reviews say that it runs small or large, write the size advice in `notes.json`, for example "M or L; runs small". Do not add size advice from general impressions of a brand.
 
 ## Recording a product
 
@@ -70,4 +70,4 @@ Then run `lookbook.py images <dir>`.
 
 ## Rate limits
 
-Parallel page loads quickly trigger HTTP 429. Keep a pause of two to three seconds between product pages. If 429 appears, wait a few minutes and lengthen the pause. `zverifyAll` skips slugs that it already read, retries the ones that came back with `err`, and refuses to start while a run is still going.
+Parallel page loads quickly trigger HTTP 429. Keep a pause of two to three seconds between product pages. If 429 appears, wait a few minutes and lengthen the pause. If Zalando pages stop loading in the tab while other sites load, Zalando is throttling you: wait about five minutes. A frozen tab can be closed and replaced, because results kept in localStorage are shared by every Zalando tab. `zverifyAll` skips slugs that it already read, retries the ones that came back with `err`, and refuses to start while a run is still going.
