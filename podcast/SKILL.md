@@ -1,6 +1,6 @@
 ---
 name: podcast
-description: This skill should be used when the user asks to "make a podcast", "create a podcast episode about ...", "turn this article / paper / page into a podcast", "generate an audio discussion", "a NotebookLM-style audio overview", or invokes /podcast. Researches a topic or reads the given sources, writes a two- or three-voice conversational script, and renders a mastered MP3 with ElevenLabs Text to Dialogue (Eleven v4) and generated theme music.
+description: This skill should be used when the user asks to "make a podcast", "create a podcast episode about ...", "turn this article into a podcast", "make a podcast from this paper", "make an audio version of this", "generate an audio discussion", "an audio overview like NotebookLM", or invokes /podcast. Researches a topic or reads the given sources, writes a two- or three-voice script, and renders a mastered MP3 with ElevenLabs.
 argument-hint: "<topic | url | file> [--minutes N] [--voices 2|3] [--language xx]"
 user-invocable: true
 ---
@@ -19,35 +19,36 @@ library only) and `ffmpeg`. Run it as `python3 <skill-dir>/scripts/podcast.py`.
 | `doctor` | Checks the key, ffmpeg, the cast's voices and the quota |
 | `voices [--search q] [--language xx]` | Lists voices on the account |
 | `check <script.json>` | Validates the script and estimates its size and cost |
-| `all <script.json>` | Generates music, renders speech and masters the episode |
+| `all <script.json>` | Renders speech, adds the theme and masters the episode |
 | `music`, `render`, `master` | The three steps of `all`, one at a time |
 | `config` | Prints the effective config with the key masked |
 
 ## Defaults
 
-- Length: about 15 minutes, which is 12,000–13,500 characters of dialogue. A
-  length the user asks for wins.
+`--minutes`, `--voices` and `--language`, or anything else the user asks for,
+override these defaults.
+
+- Length: about 15 minutes.
 - Participants: 2. Use 3 only when the user asks for it, or when the topic has a
   real third perspective (see [craft](references/craft.md#two-or-three-voices)).
 - Language: English. Write natively in another language when the user asks for
   it, and set `"language"` to its ISO 639-1 code.
-- Episode folder: `~/Podcasts/<YYYY-MM-DD>-<slug>/`, or `output_dir` from the
-  config. Every file for the episode goes there.
+- Episode folder: `<output_dir>/<YYYY-MM-DD>-<slug>/`. Read `output_dir` with
+  `config` (the default is `~/Podcasts`). Every file for the episode goes there.
 
 ## Workflow
 
 ### 0. Preflight
 
-Run `doctor` once per session. If it reports no API key, show the user its
-message (export `ELEVENLABS_API_KEY`, or put `{"api_key": "..."}` in
-`~/.config/podcast/config.json` with mode 600) and stop. Never ask the user to
-paste the key into the chat, and never print it. A key that lacks Voices read
-or User read still works. `doctor` then reports those checks as skipped.
+Run `doctor` once per session. If `api_key` is `missing`, show the user its
+`help` text and stop. If `ffmpeg` is `false`, ask the user to install ffmpeg and
+stop. Never ask the user to paste the key into the chat, and never print it.
+The key's permissions are in [config](references/config.md#api-key).
 
 ### 1. Brief
 
-Do not ask questions unless the request has no topic. Infer the rest and write
-`brief.md` with these points:
+Do not ask questions unless the request has no topic. Create the episode
+folder, infer the rest and write `brief.md` with these points:
 
 - the topic, and the one-sentence promise the episode makes to the listener
 - the audience and what they already know
@@ -86,21 +87,13 @@ Write `outline.md` before any dialogue. Follow
 
 Write `script.json` in the episode folder. The format is in
 [script-format](references/script-format.md), and the writing rules are in
-[craft](references/craft.md). Read both files in full before you write. The
-rules that matter most:
-
-- It is a conversation, not a lecture read by two people. Mix short reactions
-  with longer explanations, and let people interrupt, push back and build on
-  each other.
-- It is written for the ear: short sentences, the point first, no lists, no URLs
-  and no markdown.
-- Use audio tags such as `[laughs]`, `[curious]` and `[sighs]` sparingly,
-  in English, about one every 3–5 turns.
+[craft](references/craft.md). Read both files in full before you write.
 
 ### 5. Edit pass
 
 Review the draft with a fresh reader. If a subagent tool is available, give a
-subagent the files `research.md`, `outline.md` and `script.json` and the
+subagent `brief.md`, `research.md`, `outline.md`, `script.json` and
+`references/craft.md`, and ask it to run the
 [critic checklist](references/craft.md#critic-checklist). Ask it for concrete
 line-level fixes, not praise. Otherwise, run the checklist yourself, turn by
 turn. Apply the fixes, then read the opening two minutes once more as a
@@ -108,34 +101,22 @@ listener would hear them.
 
 ### 6. Check and approve
 
-Run `check script.json` and fix every error it reports. Read its warnings too.
+Run `check script.json` and fix every error in the script. Read its warnings
+too. If it reports that the quota is too low, offer to shorten the episode or
+stop.
 
 - If `needs_approval` is `false`, continue without asking. The characters still
-  to render are within `auto_render_max_chars`, which is 14,000 by default
-  (about 15 minutes). Cached requests do not count.
+  to render are within `auto_render_max_chars`. Cached requests do not count.
 - If it is `true`, show the user the title, cast, estimated minutes,
   `characters_to_render`, `requests_to_render` and the quota, if known. Then ask with `AskUserQuestion`:
   render as it is, shorten it to the default length, or stop.
 
-Music is billed separately from speech characters and does not count toward the
-limit.
-
 ### 7. Render
 
-Run `all script.json`. It does three things:
-
-- It renders the speech in requests of at most 1,800 characters, joined with
-  request stitching.
-- It generates a short instrumental theme once per episode. Any music failure
-  only drops the music and never fails the episode.
-- It masters the episode to -16 LUFS and writes `<slug>.mp3` and
-  `transcript.md`.
-
-Rendering can be resumed. Each request is cached by a hash of its text, voices
-and settings. If a run fails, fix the cause and run `all` again. Finished
-requests are reused and are not paid for twice. A paid request whose
-response is lost on the network is not retried automatically; run `all`
-again.
+Run `all script.json`. It renders the speech, adds the theme and masters the
+episode into `<title-slug>.mp3` and `transcript.md`. A music failure drops only
+the music. If the run fails, fix the cause and run it again. Finished requests
+are cached.
 
 ### 8. Deliver
 
@@ -146,11 +127,8 @@ show notes are.
 
 ## Revisions
 
-To change a line, a voice or the music, edit `script.json` and run `all`
-again. Only requests whose content changed are rendered again. Every section
-starts a new request, so an edit only affects its own section. Run `check`
-first if you need to know the cost: `characters_to_render` counts only the
-requests that are not cached.
+To change a line, a voice or the music, edit `script.json`, run `check` for
+the cost, then run `all`.
 
 To try other voices, run `voices --search "<quality>"` and set `voice_id` on
 that speaker. To change the default cast for every episode, edit the config; see

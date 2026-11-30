@@ -39,10 +39,10 @@ The `ELEVENLABS_API_KEY` environment variable wins. Otherwise the tool uses
 (`chmod 600`). The key is never printed. `config` masks it, and API error
 messages have it removed.
 
-A restricted key needs Text to Speech, for Text to Dialogue, and Music access.
-Voices read lets `doctor` and `voices` check voice ids. User read lets `check`
-report the remaining quota. Without these two, the checks are skipped. The
-Music API needs a paid plan. On a free plan the episode is rendered without
+A restricted key needs Text to Speech (used by Text to Dialogue) and Music
+access. Voices read lets `doctor` check the cast and is required by `voices`.
+User read lets `check` report the remaining quota. Without them, `doctor` and
+`check` skip those checks. The Music API needs a paid plan. On a free plan the episode is rendered without
 music.
 
 ## Settings worth changing
@@ -59,8 +59,5 @@ music.
   in `script.json` overrides it. Set `music.file` to reuse one theme for the
   whole show and skip music generation. A relative path is resolved against the
   folder of the file that sets it. Set `"music": false` to turn music off.
-- **`output_format`**: `mp3_44100_192` needs the Creator tier or higher, and
-  PCM at 44.1 kHz needs Pro. The final MP3 is always re-encoded after
-  mastering, so the default is enough.
 - **`loudness`**: -16 LUFS integrated and -1.5 dBTP are the usual targets for
-  podcasts. The tool measures in a first pass and corrects in a second pass.
+  podcasts.

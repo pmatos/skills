@@ -477,7 +477,7 @@ Turns a topic, a set of URLs or a file into a mastered podcast episode with two 
 What it does:
 - Researches the topic, or reads your sources, into numbered notes. Every claim in the script must trace back to them.
 - Writes an outline, then a conversational `script.json` with distinct personas, interruptions, disagreement and sparse Eleven v4 audio tags. A fresh-context critic reviews the script against a checklist before any audio is made.
-- Validates the script and estimates its size. It asks before rendering only when the script is longer than the configured limit, which is about 15 minutes by default.
+- Validates the script and estimates its size. It asks before rendering only when the characters still to render exceed the configured limit, which is about 15 minutes by default.
 - Renders the speech with ElevenLabs Text to Dialogue (Eleven v4) in stitched requests, adds a generated intro and outro theme, and masters the episode to -16 LUFS. It also writes a transcript and show notes.
 - Caches each request by content hash, and starts a new request at every section, so re-runs and edits only pay for what changed.
 
