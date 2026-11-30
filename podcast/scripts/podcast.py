@@ -970,11 +970,15 @@ def master(ep: Episode, cfg: dict, theme: Path | None, log=print) -> dict:
 
 
 def doctor(cfg: dict) -> dict:
-    report: dict = {"config": str(config_path()), "ffmpeg": bool(shutil.which("ffmpeg"))}
+    report: dict = {
+        "config": str(config_path()),
+        "ffmpeg": bool(shutil.which("ffmpeg") and shutil.which("ffprobe")),
+    }
     try:
         key, source = resolve_api_key(cfg)
-    except PodcastError:
+    except PodcastError as e:
         report["api_key"] = "missing"
+        report["help"] = str(e)
         return report
     report["api_key"] = f"found ({source})"
     client = Client(key)
@@ -1088,7 +1092,7 @@ def main(argv: list[str] | None = None) -> int:
         ("music", "generate the intro/outro theme"),
         ("render", "render speech for every request"),
         ("master", "join, mix and normalise the episode"),
-        ("all", "music, render and master in one go"),
+        ("all", "render, music and master in one go"),
     ):
         sp = sub.add_parser(name, help=help_)
         sp.add_argument("script", type=Path)

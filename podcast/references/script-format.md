@@ -1,16 +1,16 @@
 # script.json format
 
 `script.json` lives in the episode folder. All rendered files are written next
-to it: `render/`, `music/`, `<slug>.mp3` and `transcript.md`.
+to it: `render/`, `music/`, `<title-slug>.mp3` and `transcript.md`.
 
 ```json
 {
   "title": "Why Bees Dance",
   "language": "en",
   "speakers": {
-    "maya": { "role": "host", "name": "Maya" },
-    "tom": { "role": "cohost", "name": "Tom" },
-    "ines": { "role": "guest", "name": "Inês", "voice_id": "optional-override" }
+    "george": { "role": "host" },
+    "sarah": { "role": "cohost" },
+    "charlie": { "role": "guest" }
   },
   "music": { "prompt": "Playful acoustic folk theme, ukulele and light percussion, no vocals" },
   "seed": 1234,
@@ -18,8 +18,8 @@ to it: `render/`, `music/`, `<slug>.mp3` and `transcript.md`.
     {
       "title": "The dance floor",
       "turns": [
-        { "speaker": "maya", "text": "A honeybee can give directions to a flower two miles away... with a dance." },
-        { "speaker": "tom", "text": "[laughs] And the other bees actually follow it." }
+        { "speaker": "george", "text": "A honeybee can give directions to a flower two miles away... with a dance." },
+        { "speaker": "sarah", "text": "[laughs] And the other bees actually follow it." }
       ]
     }
   ]
@@ -44,19 +44,8 @@ to it: `render/`, `music/`, `<slug>.mp3` and `transcript.md`.
 
 ## How the script becomes audio
 
-- The turns are packed in order into requests of at most `chunk_max_chars`
-  characters, which is 1,800 by default. The API's reliable limit is 2,000.
-- Every section starts a new request, so an edit can only move request
-  boundaries inside its own section.
-- A turn that ends in an interruption (a dash or an ellipsis) stays in the
-  same request as the reply that follows it.
-- A single turn longer than the limit is split at sentence ends. Keep turns
-  short enough that this never happens.
-- Each request after the first sends the ids of up to 3 previous requests, so
-  that the voices and prosody carry over. The API only accepts ids from the last
-  two hours, so older ids are not sent. If the API rejects the ids, the rest of
-  that run continues without them.
-- The cache key of each request is a hash of its text, its voice ids, the model,
-  the output format, the settings, the language and the seed. Changing any of
-  them renders that request again. Everything else is reused, even when an
-  insertion earlier in the script moves it to a new position.
+- Turns are packed into requests of at most `chunk_max_chars` characters (1,800
+  by default). A longer turn is split at sentence ends, so keep turns well
+  under it.
+- Every section starts a new request, and requests are cached by content, so an
+  edit re-renders at most the requests in its own section.

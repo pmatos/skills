@@ -674,3 +674,16 @@ def test_voices_language_is_filtered_locally():
     rows = pc.list_voices(cfg(), None, "de", None, client=client(api))
     assert [r.split()[0] for r in rows] == ["a", "b"]
     assert "language=" not in api.calls[0]["url"]
+
+
+def test_doctor_without_key_explains_how_to_set_it():
+    report = pc.doctor(cfg())
+    assert report["api_key"] == "missing"
+    assert "ELEVENLABS_API_KEY" in report["help"]
+
+
+def test_doctor_requires_ffprobe_too(monkeypatch):
+    monkeypatch.setattr(
+        pc.shutil, "which", lambda tool: None if tool == "ffprobe" else "/usr/bin/" + tool
+    )
+    assert pc.doctor(cfg())["ffmpeg"] is False
