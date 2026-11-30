@@ -204,20 +204,33 @@ checklist in [review](references/review.md):
    Never shrink sheets or join several into one image: a tip then shrinks to a
    few pixels, and wrong tails look fine. Then write one line per bubble into
    `review/review-notes.md`, such as `p9/0/3 jules: tip in front of mouth,
-   tail clear: OK`. A bubble with no verdict line has not been reviewed. A
-   tail fails when any of these is true:
+   tail clear, body clear: OK`. A bubble with no verdict line has not been
+   reviewed. A bubble fails when any of these is true:
    - the tip ends on hair, a hat, the top of the head, the neck or the body
    - the tip ends in empty air more than about 15pt from the face
    - the tip sits nearer to another person's face than to the speaker's
    - the tail crosses any face or hair on its way, including the speaker's
+   - the bubble itself covers any part of a head: hair, forehead, eyes, nose,
+     mouth or chin. This applies to every head, not only the speaker's.
+     A tip in the right place does not make up for a bubble on the face.
 
    To fix a tail, move the bubble, not only `to`. The tail leaves the bubble
    about 50pt in from a corner, so put the bubble on the speaker's mouth side.
    Then the tail can reach the mouth without crossing the head. After the fix,
    run `check` and `sheets` again and read the changed tiles again.
-2. **Page by page.** Run `pages DIR` and look at every page at 110 dpi or more.
-   Check each one against the full checklist: story and flow, facts, drawings,
-   emblems, lettering, numbering and quizzes. Look at the answer key too.
+2. **Page by page.** Run `pages DIR` and look at every page at 110 dpi or more,
+   one page per Read. Never join pages into a strip: at that size a caption
+   over a chin or a bubble over a forehead is invisible. Check each page
+   against the full checklist: story and flow, facts, drawings, emblems,
+   lettering, numbering and quizzes. Look at the answer key too.
+
+   **Face check (mandatory, one verdict per panel).** For every panel with a
+   picture, name each caption, box and bubble, and say whether it touches a
+   head. Write the result as one line per panel, such as `p15/0: caption in
+   sky, clear: OK`. Any caption or bubble that covers part of a head fails,
+   including faces in a crowd that a reader would notice. Move it into sky,
+   wall, floor or another calm area. If the picture has no such area, change
+   `pos` or the row height to make one.
 3. **Fresh eyes.** Start a reviewer subagent with no shared context. Give it
    the page PNGs, `facts.md` and `brief.md`, and the brief in review.md. Give it
    only the pages, never your own conclusions. If no subagent tool exists, do a

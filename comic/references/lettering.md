@@ -29,8 +29,10 @@ know where any mouth is.
 
 - Put it in a calm part of the picture, near its speaker: usually above them,
   and toward the side they face.
-- Never cover a face, hands that are doing something, or the object the panel
-  is about.
+- Never cover any part of a head (hair, forehead, eyes, nose, mouth, chin),
+  hands that are doing something, or the object the panel is about. This holds
+  for every head in the panel, not only the speaker's. A bubble just above a
+  head usually sits on the hair: leave a clear gap.
 - The distance from the bubble edge to the target should be 10–70pt. Beyond
   100pt the tail is capped, and `check` reports it.
 - The target must be clearly outside the bubble. If the bubble covers the
@@ -86,6 +88,8 @@ the top or bottom edge otherwise. Its tip ends exactly at `to`.
 | The tail pointed at empty air beside the speaker | Bubble sheets (the wide tiles show bubble and speaker together) |
 | The tail crossed the speaker's hair or face on its way to the mouth | `tails-NN.png` close-ups, read at full size, plus one verdict line per bubble |
 | The tip ended nearer to a background face than to the speaker | `tails-NN.png` close-ups |
+| The bubble sat on the speaker's forehead and hair, with the tip in place | Face check: one verdict per panel, pages read one at a time |
+| A caption covered chins and mouths in a crowd | Face check |
 | The bubble sat on the speaker's head (no tail possible) | `check`: tail `inside` |
 | The bubble was too far from the speaker | `check`: tail capped |
 | Row heights changed and every tail moved off its mouth | Prevented: `to` is in image fractions |

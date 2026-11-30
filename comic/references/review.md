@@ -69,9 +69,13 @@ wrong, and the fix, and keep a status per finding.
   the speaker's own?
 - [ ] Is every tip nearer to its speaker's face than to anyone else's?
 - [ ] Does `review-notes.md` have one verdict line for every bubble?
-- [ ] Does no bubble cover a face or the key object?
+- [ ] Does no bubble cover any part of a head (hair, forehead, eyes, nose,
+  mouth, chin) or the key object? Check every head, not only the speaker's.
 - [ ] Is the reading order natural in every panel and across each page?
-- [ ] Do captions avoid covering faces, and do they sit in calm areas?
+- [ ] Do captions and boxes avoid every head, including faces in a crowd,
+  and sit in calm areas such as sky, wall or floor?
+- [ ] Does `review-notes.md` have one face-check line for every panel with a
+  picture?
 - [ ] Do labels laid over pictures (signs, book covers, map names) fit their
   surface?
 - [ ] After any change to `pos` or the row heights, do the tails still end on
@@ -133,7 +137,8 @@ Look hard for these:
   contradict their captions
 - lettering: a speech-bubble tail that ends on a nose, a hat, the hair or
   empty air, or that crosses a face on its way, or ends nearer someone else
-  instead of just outside the speaker's mouth, bubbles over faces, a wrong
+  instead of just outside the speaker's mouth, bubbles or captions over any
+  part of a head (also in crowds), a wrong
   reading order, labels on lines or outside their area
 - structure: duplicate or skipped chapter or page numbers, quiz questions the
   comic does not answer, key answers that do not match
