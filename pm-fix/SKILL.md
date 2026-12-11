@@ -1,35 +1,57 @@
 ---
 name: pm-fix
 description: This skill should be used when the user asks to "fix issue #N and review it", "investigate and review", "fix and review issue #N", or wants a GitHub issue taken to an open PR that has then been reviewed and fixed in one run. Also triggered by the /pm-fix command.
-argument-hint: "[issue-number]"
+argument-hint: "[issue-number] [--worker] [--review-before-push]"
 user-invocable: true
 ---
 
 # Fix Issue
 
-Take a GitHub issue to a reviewed PR. Run `/investigate`, `/pm-cr` and `/cp`
-through the Skill tool. Run the steps in order, without stopping between them.
+Take a GitHub issue to a reviewed PR. Invoke `/investigate`, `/pm-cr` and
+`/cp` through the Skill tool when the steps below call for them.
 
 ## Steps
 
-1. If `$ARGUMENTS` names issue N, look for an open PR of yours that closes it:
+1. If the argument names issue N, look for an open PR of yours that closes it:
 
    ```bash
    gh pr list --author "@me" --state open --json number,closingIssuesReferences \
      --jq '.[] | select(any(.closingIssuesReferences[]; .number == N)) | .number'
    ```
 
-   If there is one, check it out with `gh pr checkout <PR>` and go to step 2.
-   Otherwise run `/investigate $ARGUMENTS`. If it ends without opening a PR,
-   report why and stop. Otherwise note the PR number.
-2. Run `/pm-cr --fix --comment <PR>`.
-3. If pm-cr applied fixes, re-run the project's tests and linters. Then run
-   `/cp` with a commit message that says the commit applies review fixes.
-4. Wait until the PR's head is your last commit and its checks have started.
-   Then run `gh pr checks <PR> --watch` with a long timeout, repeating it until
-   every check has finished.
-5. Report the PR URL, the state of its checks, and what pm-cr found and fixed
-   or skipped.
+   If there is one, check it out with `gh pr checkout <PR>` and use the
+   published PR review path in step 2. In worker mode recover its validation
+   plan and previous evidence from the repository instructions and handoff.
+   Otherwise run `/investigate N`, passing `--worker` and
+   `--review-before-push` if selected. If `N` is
+   omitted, let `/investigate` resolve it from the branch. A worker brief
+   can select `--review-before-push` for unpublished work. In that case
+   `/investigate` runs local review before the first commit and push. If it
+   returns a reviewed PR, go to step 4. If it returns no PR, report why and
+   stop.
+2. Run `/pm-cr --fix --comment <PR>`, including for standalone resumes of
+   existing PRs. In worker mode reuse a prior review only when its handoff
+   establishes the same PR, current head and required depth and there is no
+   outstanding review. Perform any repository-required additional review.
+3. If review applied fixes, verify the resulting patch. In standalone mode
+   re-run the project's tests and linters, then run `/cp` with a commit message
+   that says the commit applies review fixes. In worker mode use the
+   validation plan from `/investigate`, recovering it from the repository
+   instructions and available evidence on resume. Recheck affected inputs
+   and run uncovered checks due before publication. Apply `/investigate`'s
+   branch, commit and push guards and keep the configured hooks enabled.
+4. Confirm the PR head is the final reviewed commit. In standalone mode
+   wait for checks to start, then run `gh pr checks <PR> --watch` with a
+   long timeout, repeating until every check has finished. In worker mode
+   use the shared plan to run or wait on uncovered checks due at this stage.
+   Report a blocker if a required earlier gate lacks evidence and the
+   repository's procedure cannot recover it. Hand off any gates that can
+   start only after the orchestrator marks the PR ready or the queue admits
+   it. Stay on the same in-progress checks across waits.
+   Recheck the PR head before handing off results.
+5. Report the PR URL, reviewed head, check results and review findings fixed
+   or skipped. For a worker, return the validation plan and its evidence or
+   blocker. Leave readiness changes and queue admission to the orchestrator.
 
 A failed step stops the run. Report the step that failed and leave the branch
-as it is. A failing check is not a failed step: report it in step 5.
+as it is. A failing check is a result to report in step 5.

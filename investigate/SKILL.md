@@ -1,7 +1,7 @@
 ---
 name: investigate
 description: This skill should be used when the user asks to "investigate issue", "investigate #N", "fix issue #N", "fix bug #N", "debug issue", "look into issue", "triage issue", "reproduce and fix GitHub issue", "close issue #N", or invokes the /investigate command. Runs the full end-to-end workflow for a GitHub issue — resolves the issue number (from argument or branch context), classifies the issue as bug or feature, reproduces or designs as appropriate, fixes/implements, validates against the project's checks, commits, pushes, and opens a PR that auto-closes the issue.
-argument-hint: "[issue-number]"
+argument-hint: "[issue-number] [--worker] [--review-before-push]"
 user-invocable: true
 ---
 
@@ -20,6 +20,17 @@ Two execution modes:
 
 Treat "Can I reach the user right now?" as the deciding factor. If not, the run
 is non-interactive — surface the blocker and exit.
+
+## Options
+
+- `--worker` uses the caller's worker brief and the shared
+  [validation plan](references/validation-plan.md). Tell the caller what ran
+  and what is due at each later gate. Open a draft PR for the orchestrator,
+  using the repository's staging procedure if it prescribes one.
+- `--review-before-push` runs the local review described below. Use it on an
+  unpublished branch. `/pm-fix` handles the published PR path separately.
+
+Strip these options before passing the issue argument to the resolver.
 
 ## Bundled resources
 
@@ -49,7 +60,7 @@ relative to this SKILL.md. The examples below abbreviate the prefix as
 Run the resolver, passing the raw invocation argument (empty if none):
 
 ```bash
-scripts/resolve-issue.sh "${ARGUMENTS:-}"
+scripts/resolve-issue.sh "${issue_argument:-}"
 ```
 
 It accepts `123` or `#123`, else infers the number from the branch name, then
@@ -151,6 +162,11 @@ Empty output (or exit 0 with nothing printed) means no scoped file governs the
 change — fall back to the 3.1 baseline alone. See
 `references/scoped-instructions.md` for the precedence rationale.
 
+In worker mode, use the merged instructions to establish the validation plan
+before implementation. Include the repository's required pre-push, PR and
+merge gates. Update that plan if the changes bring new instructions or check
+inputs into scope.
+
 ## Phase 4 — Workflow dispatch
 
 ### 4A. Bug workflow
@@ -182,10 +198,10 @@ below, starting from the 4A.2 test. On hitting a wall (mismatched assumptions, s
 surface it: interactive — ask how to proceed; non-interactive — comment on the
 issue, leave the partial branch, exit. **Do not** open a half-finished PR.
 
-**4A.6 Validate.** Run the merged check set from Phase 3 (the 3.1 baseline plus
-any 3.2 scoped instructions) in order — format/format-check, lint, type-check,
-tests, build — stopping and iterating on any failure. Loop until all are green,
-then proceed to Phase 5.
+**4A.6 Validate.** Follow the review and worker validation options below.
+In a standalone run, run the merged check set from Phase 3 in order
+(format/format-check, lint, type-check, tests, build). Fix failures and loop
+until all are green, then proceed to Phase 5.
 
 ### 4B. Feature workflow
 
@@ -216,8 +232,24 @@ behaviour under the test-first policy below, one failing test per behaviour.
 Same blocker rules as 4A.5 — surface (interactive) or comment and exit
 (non-interactive); no half-finished PRs.
 
-**4B.5 Validate.** As in 4A.6 — run the merged check set (Phase 3.1 baseline plus
-3.2 scoped) in order; loop until green.
+**4B.5 Validate.** Use the same sequence as in 4A.6.
+
+### Review and worker validation
+
+With `--review-before-push`, run `/pm-cr --fix` on the working tree after
+implementation and before final validation, the commit and the first push.
+Use the risk-based depth and any additional review the repository requires.
+Review the resulting patch, including applied fixes, before calling it reviewed.
+Put the implementation and review fixes in the first commit for fresh work.
+Keep any existing unpublished checkpoint commits. If review cannot finish,
+keep the work local and report the blocker.
+
+With `--worker`, the shared plan determines what must pass locally and what
+can run in hooks, PR CI or the merge queue. Run uncovered checks when they
+are due and record the results, including the evidence produced by commit and
+push hooks. Keep all hooks enabled. Resolve blocking local failures before
+publishing, and include the reviewed revision and the validation evidence or
+remaining gates in the handoff. In other runs use the normal Phase 4 check set.
 
 ### Test-first policy
 
@@ -326,6 +358,8 @@ git commit -m "<message>"
 
 If a pre-commit hook fails, fix the underlying issue and create a **new** commit —
 never `--no-verify`, never `--amend` over a failed hook.
+If the fix or a hook changes the reviewed patch, review the changed lines and
+revalidate their affected inputs before pushing.
 
 ## Phase 6 — Push and open the PR
 
@@ -339,7 +373,8 @@ It first-pushes with `-u` on the remote resolved by `git-safety-lib.sh`, or does
 bare `git push` if the branch already has an upstream. This matters for fork
 workflows and repos whose only remote is not `origin`. See `references/git-safety.md`.
 
-Open a PR with `gh pr create`. The body **must** contain a closing keyword so
+Open a PR with `gh pr create`, adding `--draft` in worker mode unless the
+repository prescribes another staging procedure. The body **must** contain a closing keyword so
 GitHub auto-closes the issue on merge — `Closes #N`, `Fixes #N` (preferred for
 bugs), or `Resolves #N`. Invoke via HEREDOC to preserve formatting:
 

@@ -80,7 +80,7 @@ Slash command `/pm-simplify` that cleans up the changed code without changing be
 
 ## pm-fix
 
-Slash command `/pm-fix` that takes a GitHub issue to a reviewed PR. It runs `/investigate` (or resumes from an open PR for the issue), stops if no PR was opened, then runs `/pm-cr --fix --comment` on the PR, commits and pushes any fixes with `/cp`, and waits for the PR's checks. pm-cr runs pm-simplify's cleanup angles itself, so pm-fix does not call `/pm-simplify`.
+Slash command `/pm-fix` that takes a GitHub issue to a reviewed PR. It runs `/investigate` or resumes from an open PR. The standalone PR path runs `/pm-cr --fix --comment`, commits and pushes review fixes with `/cp`, and waits for CI. A worker brief can select `--review-before-push` to include review fixes in the first commit for fresh work. Workers carry one repository validation plan into the orchestrator handoff. pm-cr runs pm-simplify's cleanup angles itself.
 
 ## best-of
 
@@ -112,7 +112,7 @@ Slash command `/review-offline` that turns a changeset (PR, branch, range, `HEAD
 
 ## vibe
 
-Slash command `/vibe` that drives an epic or a snapshot of open issues selected by `--label NAME`. It triages read-only, runs `/pm-fix` in parallel isolated worktrees, then integrates reviewed heads one at a time. It requires GitHub's merge queue with integration checks or strict up-to-date branch checks, preserves blocked work, and reconciles ambiguous GitHub writes before retrying. Scheduled reports and the close-out audit distinguish verified merges, blockers and follow-up work. Only epic mode evaluates parent gates. With `ultracode`, triage and the audit run as `Workflow` runs.
+Slash command `/vibe` that drives an epic or a snapshot of open issues selected by `--label NAME`. It triages read-only, runs `/pm-fix` in parallel isolated worktrees, then integrates reviewed heads one at a time. It requires an enforced native or external queue with verified integration checks, or strict up-to-date required checks for direct merges. It honors human-only admission, holds dependent work, and reconciles ambiguous GitHub writes before retrying. Reports follow material events by default. Only epic mode evaluates parent gates. With `ultracode`, triage and the audit run as `Workflow` runs.
 
 ## ask-rulings
 

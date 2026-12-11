@@ -247,6 +247,7 @@ Takes a GitHub issue to a reviewed PR in one run.
 What it does:
 - Runs `/investigate` to fix the issue and open a PR. Stops if no PR is opened. If a PR for the issue is already open, it starts from that PR instead.
 - Runs `/pm-cr --fix --comment` on the PR, then commits and pushes the review fixes with `/cp`.
+- `--review-before-push` reviews fresh work locally and includes the fixes in the first commit. Existing PRs use the published review path.
 - Waits for the PR's checks and reports their state.
 
 Trigger phrases: `fix issue #N and review it`, `investigate and review`.
@@ -433,11 +434,11 @@ Use `/vibe #123` for an epic or `/vibe --label "ready for fix"` for a snapshot o
 
 What it does:
 - Epic mode discovers sub-issues recursively plus task-list issues. Label mode freezes the issue list for the run and reuses it after interruption.
-- Read-only triage separates completed work, independent fixes, blockers and questions. Rulings do not stall unrelated fixes.
-- Each unblocked issue gets an isolated worktree and a `/pm-fix` worker, bounded by `--max-parallel`. Workers run the repo's probe and conformance suites where defined and hand off the reviewed SHA; they do not chase the default branch.
-- One integration queue verifies the candidate against the latest default branch. It prefers GitHub's merge queue with required `merge_group` checks; otherwise it updates only the front PR and requires strict up-to-date branch checks. Without either guard it leaves the PR open.
+- Read-only triage separates completed work, independent fixes, blockers and questions. Work that depends on a PR awaiting a ruling or human-only admission waits while independent fixes continue.
+- Each unblocked issue gets an isolated worktree and a `/pm-fix` worker, bounded by `--max-parallel`. Workers share a validation plan with the orchestrator and reuse equivalent passing results for the same checked inputs. A worker brief can select review before the first push.
+- Integration verifies the reviewed head and the combined revision tested by the repository's enforced native or external queue. It follows the repository's admission and update rules. Direct merges require strict up-to-date required checks.
 - Transient GitHub failures get bounded backoff; an ambiguous write is reconciled before retry.
-- Posts a short status report on a schedule (`--report-every`, default 1h). Reports come from `gh` and CI and start no work.
+- Reports material changes by default. `--report-every` adds periodic updates at the requested interval.
 - Ends with a read-only audit and a linked report of verified merges, open blockers with next actions, and follow-up work. Only epic runs evaluate and close a parent.
 
 With `ultracode` in your message, triage and the audit run as multi-agent `Workflow` runs, and each `done` verdict gets a second agent that tries to refute it.
@@ -446,7 +447,7 @@ Flags: `--label NAME` (instead of an epic), `ultracode`, `--max-parallel N`, `--
 
 Trigger phrases: `vibe an epic`, `vibe #N`, `drive epic #N to done`, `solve the epic`, `work through the epic's sub-issues`.
 
-**Requires**: Claude Code (it uses the `Agent`, `CronCreate` and, under ultracode, `Workflow` tools), [`gh`](https://cli.github.com/) with write access, and the sibling `pm-fix` (with `investigate`, `pm-cr` and `cp`) and `rebase-pr` skills.
+**Requires**: Claude Code (`Agent`, `CronCreate` for periodic reports, and `Workflow` under ultracode), [`gh`](https://cli.github.com/) with write access, and the sibling `pm-fix` (with `investigate`, `pm-cr` and `cp`) and `rebase-pr` skills.
 
 ### `/ask-rulings` — Ask the Pending Rulings
 
