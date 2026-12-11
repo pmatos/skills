@@ -20,8 +20,8 @@ the repository, target branch and selected scope before dispatch.
 - `ultracode`: run triage and the close-out audit as `Workflow` runs (below).
 - `--max-parallel N`: the most fix agents at once. The default is the smaller of
   8 and half the cores (`nproc`).
-- `--report-every D`: the status report interval, such as `30m` or `1h`
-  (default `1h`). `0` turns reports off.
+- `--report-every D`: opt in to periodic status reports at an interval such
+  as `30m` or `1h`. Omit it or use `0` for material events only.
 
 ## Ultracode
 
@@ -42,7 +42,9 @@ they wait on CI and react to it, which a Workflow script cannot do.
      --jq '{default_branch,allow_squash_merge,allow_merge_commit,allow_rebase_merge}'
    ```
 
-   The working tree must be clean. Start the status schedule (below).
+   The working tree must be clean. Identify the repository's admission and
+   integration gates using [the merge procedure](references/integration.md).
+   Start a status schedule only if requested.
 2. **Select the issues.** For `--label`, paginate open issues (not PRs):
 
    ```bash
@@ -83,45 +85,38 @@ they wait on CI and react to it, which a Workflow script cannot do.
    - `open` and `partial` children go to the fix queue, with the remaining work.
 4. **Dispatch independent workers**, up to `--max-parallel` at once. Recheck
    blockers before launch. If two fixes change the same contract, start the
-   second after the first lands. Skip closed issues; never launch two workers
-   for one issue. On resume, reconcile merged and already queued PRs first.
+   second after the first lands. Apply that ordering to work that depends on
+   a PR awaiting a ruling or human-only admission, and to changes to the
+   shared contracts that PR relies on. Record the blocking PR and what must
+   land or be resolved. Recheck the blocker before dispatch and integration,
+   and continue independent work. Skip closed issues and never launch two
+   workers for one issue. On resume, reconcile merged and already queued PRs
+   first, including their reviewed heads and integration evidence.
    - Look for the issue's existing closing PR and inspect `git worktree list
      --porcelain`. Reuse its clean, idle worktree or attach its existing
      branch to a fresh one. Resume a clean, identifiable prior vibe branch
      even if no PR was opened. Park ambiguous ownership, another author's PR,
      dirty worktrees or divergent local work; never reset or force checkout.
+     Before dispatching work on an existing PR, confirm that edits can be
+     published without triggering admission using the repository's merge
+     procedure.
    - For new work only, fetch `origin` and use `git worktree add -b issue-<N>
      .claude/worktrees/vibe-<N> origin/<default>`. Record created paths for cleanup.
-   - Give the worker the issue, triage evidence and worktree. Run `/pm-fix N`
-     there, including its normal risk-based review. Verify the repo's full
-     probe and conformance suites where defined, including on resumed PRs;
-     reuse passing results only for the same final head. Wait for its checks.
-     Return issue, PR, reviewed head SHA, commands/results and check links
-     (or the blocker). Do not merge, rebase to chase main, or push after handoff.
-5. **Integrate one PR at a time.** Confirm the PR still targets the default
-   branch, its current head equals the handoff SHA, and every head check
-   passed. Return an unexpected head to review; park failed or missing gates.
-   Wait for CI on the current default tip; pause integration on red.
-   - Prefer the repository's enforced GitHub merge queue. Verify that required
-     integration checks (including the defined suites) actually run on
-     `merge_group`. Enqueue with `gh pr merge <PR> --match-head-commit <SHA>`
-     and wait for the result, not just queue admission. If conflict prevents
-     admission, update only this PR as described below and retry admission.
-   - Without a native queue, require **server-enforced strict up-to-date
-     required checks** on the target branch, applicable to this merge. If
-     protection or check coverage cannot be verified, leave the PR open;
-     never change repository settings or use `--admin`. Fetch the current
-     default tip. If it isn't an ancestor of the candidate, use `/rebase-pr`
-     in its worktree even if GitHub reports no conflict.
-   - After a rebase verify the new head and rerun the integration gates on it.
-     If resolution changed the patch beyond replaying the reviewed change
-     (or equivalence is unclear), return it for `/pm-cr --fix --comment` and
-     fresh worker checks. For direct merges use `gh pr merge <PR> --<method>
-     --match-head-commit <verified-SHA>`. If main moves again, refresh only
-     this candidate; park it after two stale-base retries.
-   - Confirm `MERGED` via `gh pr view` and issue closure via `gh issue view`.
-     A still-open issue goes to audit. Release newly unblocked work. A failed
-     candidate stays open; independent candidates can proceed on a green base.
+   - Give the worker the issue, triage evidence, worktree and repository gate
+     procedure. Run `/pm-fix N --worker`. If the brief selects review before
+     the first push, also pass `--review-before-push`. Require the normal
+     risk-based review and any deeper review the repository requires.
+     Collect the PR, exact reviewed SHA and shared validation plan with
+     results, check links and remaining gates, or the blocker. Workers leave
+     readiness and admission to the orchestrator and stop pushing after
+     handoff.
+5. **Integrate one PR at a time.** Follow the repository's
+   [merge procedure](references/integration.md). Verify the reviewed PR head
+   and the required checks for the actual integration candidate. Confirm
+   `MERGED` via `gh pr view` and issue closure via `gh issue view`. A
+   still-open issue goes to audit. Release newly unblocked work. A failed
+   candidate stays open and independent candidates can proceed on a green
+   base.
 6. **Close out** when no runnable work remains. Run a read-only audit agent
    that, for each selected issue, finds the merged PRs and states which issue
    criteria (and in epic mode, which epic gates) are met, with evidence. It recommends
@@ -133,7 +128,7 @@ they wait on CI and react to it, which a Workflow script cannot do.
    Report **merged and verified**, **still open** (failing check, dependency or
    ruling, with the next action), and **follow-up work**, linking issues, PRs
    and evidence. List uncovered work rather than claiming it shipped.
-   Stop the schedule. Remove only clean worktrees created for completed work;
+   Stop any status schedule. Remove only clean worktrees created for completed work;
    preserve blocked work and its branch. Retire the label snapshot after the
    final report; an interrupted run keeps its snapshot.
 
@@ -152,12 +147,17 @@ workers as well as the orchestrator.
 
 ## Status reports
 
-Unless `--report-every 0`, create a `CronCreate` job at an off-minute (never
-:00 or :30) for the interval. Each report is under 150 words and starts no work:
-done, in progress, blocked, next, and questions for the user. Take every fact
-from `gh` and CI, not from memory. The job fires only while the session is idle,
-lasts only as long as the session, and expires after seven days. Tell the user
-the next run time and recreate the job before it expires.
+Report material changes such as a PR entering the queue, a merge, a gate
+failure, a newly blocked or unblocked issue, or a ruling the user needs to
+make. Report each transition once using verified worker, GitHub or CI state.
+When nothing has changed, keep waiting on the same workers and jobs. If a
+wait times out, continue observing that work without launching it again.
+
+With an explicit nonzero `--report-every`, also create a `CronCreate` job at
+an off-minute (never :00 or :30) for that interval. Keep reports under 150
+words and start no work from the job. The job fires only while the session is
+idle, lasts only as long as the session, and expires after seven days. Give
+the user the next run time and recreate the job before it expires.
 
 ## Rules
 

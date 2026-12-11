@@ -51,10 +51,14 @@ Invoke the `pm-risk` skill with `--base '<base>'`, plus
 and no path target, also pass `--comment --pr '<pr url>'`, so that pm-risk posts its
 full report on the PR. Map its merge risk to the
 depth: `low`, `medium`, and `high` keep their names, and `critical` becomes
-`xhigh`. State `Depth: <depth> (merge risk <risk>)` in one line, adding
-the floor reason when the floor raised the risk, and never adjust it by
-hand. If pm-risk is not installed or gives no rating, review at `high`
-and say why.
+`xhigh`. If pm-risk is not installed or gives no rating, start at `high`
+and say why. Before selecting the final depth, collect the applicable root
+and scoped instructions using the Reviewer brief rules in
+[angles.md](references/angles.md), including the base versions of changed
+instruction files. Use any repository-required depth as a minimum, including
+on an unpublished working tree. Reuse the collected instructions if Phase 3
+builds the full brief. State `Depth: <depth> (merge risk <risk>)` in one line,
+adding the reason for any floor that raised the risk or depth.
 
 ## Phase 3 — Review
 
