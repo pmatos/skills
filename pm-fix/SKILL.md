@@ -12,7 +12,9 @@ Take a GitHub issue to a reviewed PR. Invoke `/investigate`, `/pm-cr` and
 
 ## Steps
 
-1. If the argument names issue N, look for an open PR of yours that closes it:
+1. Use `/investigate`'s Phase 1 resolver and error handling to find issue N
+   from the positional argument or current branch. Then look for an open PR
+   of yours that closes it:
 
    ```bash
    gh pr list --author "@me" --state open --json number,closingIssuesReferences \
@@ -22,13 +24,11 @@ Take a GitHub issue to a reviewed PR. Invoke `/investigate`, `/pm-cr` and
    If there is one, check it out with `gh pr checkout <PR>` and use the
    published PR review path in step 2. In worker mode recover its validation
    plan and previous evidence from the repository instructions and handoff.
-   Otherwise run `/investigate N`, passing `--worker` and
-   `--review-before-push` if selected. If `N` is
-   omitted, let `/investigate` resolve it from the branch. A worker brief
-   can select `--review-before-push` for unpublished work. In that case
-   `/investigate` runs local review before the first commit and push. If it
-   returns a reviewed PR, go to step 4. If it returns no PR, report why and
-   stop.
+   For an issue with no open PR, run `/investigate N`, passing `--worker`
+   if selected. A brief can select `--review-before-push` for unpublished
+   work. Pass that flag to run local review before the first commit and
+   push. If `/investigate` returns a reviewed PR, go to step 4. If it
+   returns no PR, report why and stop.
 2. Run `/pm-cr --fix --comment <PR>`, including for standalone resumes of
    existing PRs. In worker mode reuse a prior review only when its handoff
    establishes the same PR, current head and required depth and there is no
@@ -36,10 +36,12 @@ Take a GitHub issue to a reviewed PR. Invoke `/investigate`, `/pm-cr` and
 3. If review applied fixes, verify the resulting patch. In standalone mode
    re-run the project's tests and linters, then run `/cp` with a commit message
    that says the commit applies review fixes. In worker mode use the
-   validation plan from `/investigate`, recovering it from the repository
-   instructions and available evidence on resume. Recheck affected inputs
-   and run uncovered checks due before publication. Apply `/investigate`'s
-   branch, commit and push guards and keep the configured hooks enabled.
+   validation plan from `/investigate`. Refresh it if the fixes bring new
+   repository instructions into scope. Recheck affected inputs and run
+   uncovered checks due before publication. If the push could auto-admit
+   the PR, confirm the orchestrator has held it using the repository's
+   staging procedure before publishing any fixes. Apply `/investigate`'s
+   branch, commit and push guards and keep the hooks enabled.
 4. Confirm the PR head is the final reviewed commit. In standalone mode
    wait for checks to start, then run `gh pr checks <PR> --watch` with a
    long timeout, repeating until every check has finished. In worker mode

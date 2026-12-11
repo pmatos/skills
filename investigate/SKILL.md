@@ -25,12 +25,14 @@ is non-interactive — surface the blocker and exit.
 
 - `--worker` uses the caller's worker brief and the shared
   [validation plan](references/validation-plan.md). Tell the caller what ran
-  and what is due at each later gate. Open a draft PR for the orchestrator,
-  using the repository's staging procedure if it prescribes one.
+  and what is due at each later gate. Open a draft PR for the orchestrator
+  or use the repository's prescribed staging procedure to prevent automatic
+  admission before handoff. Report a blocker if publication would admit it.
 - `--review-before-push` runs the local review described below. Use it on an
   unpublished branch. `/pm-fix` handles the published PR path separately.
 
-Strip these options before passing the issue argument to the resolver.
+Strip these options and store the remaining positional token in
+`issue_argument`. Use an empty string when the issue argument is omitted.
 
 ## Bundled resources
 
@@ -57,7 +59,7 @@ relative to this SKILL.md. The examples below abbreviate the prefix as
 
 ## Phase 1 — Resolve the issue number
 
-Run the resolver, passing the raw invocation argument (empty if none):
+Run the resolver with the parsed issue argument:
 
 ```bash
 scripts/resolve-issue.sh "${issue_argument:-}"
@@ -374,9 +376,9 @@ bare `git push` if the branch already has an upstream. This matters for fork
 workflows and repos whose only remote is not `origin`. See `references/git-safety.md`.
 
 Open a PR with `gh pr create`, adding `--draft` in worker mode unless the
-repository prescribes another staging procedure. The body **must** contain a closing keyword so
-GitHub auto-closes the issue on merge — `Closes #N`, `Fixes #N` (preferred for
-bugs), or `Resolves #N`. Invoke via HEREDOC to preserve formatting:
+repository prescribes another staging procedure. The body **must** contain
+a closing keyword so GitHub auto-closes the issue on merge — `Closes #N`,
+`Fixes #N` (preferred for bugs), or `Resolves #N`. Preserve the body formatting:
 
 ```bash
 gh pr create --title "<title>" --body "$(cat <<'EOF'

@@ -8,11 +8,10 @@ command or job, the inputs it must cover, and when its result is due. Include
 repository-defined probe and conformance suites and any required baseline
 comparison. Inspect the workflow steps that run them.
 
-- **Local gates.** Run each explicitly required local command and any check
-  due before publication that the configured hooks do not cover. If the
-  repository allows a hook to satisfy a local requirement, use its passing
-  result when the hook stage and file scope cover the requirement. Keep hooks
-  enabled even when equivalent evidence already exists.
+- **Local gates.** Use a passing hook result when its stage, command and
+  file scope meet the requirement. Run uncovered checks before publication
+  and run commands separately when the repository requires a separate
+  invocation. Keep hooks enabled even when equivalent evidence already exists.
 - **Hosted gates.** Use PR CI for checks the repository assigns there. For
   jobs whose trigger is PR readiness or queue admission, record that trigger
   and hand the pending requirement to the orchestrator. Run any uncovered

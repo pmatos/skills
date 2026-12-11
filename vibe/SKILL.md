@@ -97,6 +97,9 @@ they wait on CI and react to it, which a Workflow script cannot do.
      branch to a fresh one. Resume a clean, identifiable prior vibe branch
      even if no PR was opened. Park ambiguous ownership, another author's PR,
      dirty worktrees or divergent local work; never reset or force checkout.
+     Before dispatching work on an existing PR, confirm that edits can be
+     published without triggering admission using the repository's merge
+     procedure.
    - For new work only, fetch `origin` and use `git worktree add -b issue-<N>
      .claude/worktrees/vibe-<N> origin/<default>`. Record created paths for cleanup.
    - Give the worker the issue, triage evidence, worktree and repository gate

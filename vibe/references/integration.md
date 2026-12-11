@@ -3,11 +3,12 @@
 ## Identify the enforced gate
 
 Read the target branch's effective rulesets or protections and the repository's
-procedure for admission, conflicts and integration. Inspect the active queue
-configuration and workflow triggers on the default branch. Establish who can
-admit a PR, how to identify a specific integration attempt and which checks
-must pass on it. Verify the queue enforces those checks on the combined
-revision it will land, including when the base moves during an attempt.
+procedure for admission, conflicts and integration. Read the active queue
+policy wherever the repository manages it. For policy or workflow files in the
+repository, inspect the default branch's version. Establish who can admit a PR,
+how to identify an attempt and which checks must pass on it. Verify the queue
+enforces those checks on the combined revision it will land, including when
+the base moves during an attempt.
 If the repository enforces a queue, use that queue. If the
 procedure or enforcement cannot be verified, leave the PR open. Follow the
 repository's permissions. Keep its settings and protections in place and
@@ -23,6 +24,12 @@ Credit them only when they pass for the right inputs. Before choosing another
 candidate, reconcile any active integration attempt from this run, including
 an attempt started by a human or triggered automatically on readiness.
 
+Hold or stage a PR through the repository's procedure before any worker or
+branch update publishes a change that could trigger automatic admission.
+Keep the hold until the new head is reviewed and its pre-admission gates
+are ready. If the repository provides no authorized hold, keep changes local
+and report the blocker.
+
 ## Enforced queues
 
 - **Native GitHub queue.** Verify required checks are configured for
@@ -35,6 +42,12 @@ an attempt started by a human or triggered automatically on readiness.
   Follow the provider's attempt record and its associated check runs, using
   the documented integration ref, temporary PR or equivalent evidence.
 
+Bind admission to the reviewed SHA when the provider supports it. For a
+readiness change or another trigger without a SHA precondition, require a
+repository-enforced review gate bound to the exact head that would enter the
+queue, or verify exclusive control of writes to the candidate branch through
+admission and merge. Park the PR if neither can be established.
+
 If admission is human-only, record the PR, reviewed head and action needed,
 and monitor for that person's action. Honor requirements for who can mark
 the PR ready. Keep dependent work parked while the PR waits and continue
@@ -43,10 +56,11 @@ unclear, treat admission as blocked until it is verified.
 
 For either queue, tie each attempt to the exact reviewed PR head, the base
 revision the queue selected, and the actual combined revision. Use the queue's
-metadata and GitHub check results to verify that all required integration
-checks ran and passed on that combined revision. A check on the source PR or
-an attempt for a superseded head or base cannot satisfy this gate. If the
-queue replaces an attempt, track the replacement and verify its evidence.
+metadata and authoritative check results from the provider, CI or GitHub to
+verify that all required integration checks ran and passed on that combined
+revision. A check on the source PR or an attempt for a superseded head or base
+cannot satisfy this gate. If the queue replaces an attempt, track the
+replacement and verify its evidence.
 If the head changes, stop advancing the candidate and return the new head for
 review. An unexpected merge or a merge whose attempt cannot be verified goes
 to the final audit as an unresolved verification gap.
