@@ -80,7 +80,7 @@ Slash command `/pm-simplify` that cleans up the changed code without changing be
 
 ## pm-fix
 
-Slash command `/pm-fix` that takes a GitHub issue to a reviewed PR. It runs `/investigate` or resumes from an open PR. The standalone PR path runs `/pm-cr --fix --comment`, commits and pushes review fixes with `/cp`, and waits for CI. A worker brief can select `--review-before-push` to include review fixes in the first commit for fresh work. Workers carry one repository validation plan into the orchestrator handoff. pm-cr runs pm-simplify's cleanup angles itself.
+Slash command `/pm-fix` that takes a GitHub issue to a reviewed PR. It runs `/investigate` or resumes from an open PR. The standalone PR path runs `/pm-cr --fix --comment`, commits and pushes review fixes with `/cp`, and waits for CI. A worker brief can select `--review-before-push` to include review fixes in the first commit for fresh work. With `--mark-ready`, a worker marks its own reviewed PR ready for a self-admitting queue. Workers carry one repository validation plan into the orchestrator handoff. pm-cr runs pm-simplify's cleanup angles itself.
 
 ## best-of
 
@@ -112,7 +112,7 @@ Slash command `/review-offline` that turns a changeset (PR, branch, range, `HEAD
 
 ## vibe
 
-Slash command `/vibe` that drives an epic or a snapshot of open issues selected by `--label NAME`. It triages read-only, runs `/pm-fix` in parallel isolated worktrees, then integrates reviewed heads one at a time. It requires an enforced native or external queue with verified integration checks, or strict up-to-date required checks for direct merges. It honors human-only admission, holds dependent work, and reconciles ambiguous GitHub writes before retrying. Reports follow material events by default. Only epic mode evaluates parent gates. With `ultracode`, triage and the audit run as `Workflow` runs.
+Slash command `/vibe` that drives an epic or a snapshot of open issues selected by `--label NAME`. It triages read-only, claims each issue it dispatches and skips issues another PR already names, and runs `/pm-fix` in parallel isolated worktrees, capped by `--max-open` unmerged PRs per run and paused while more than `--max-waiting` ready PRs wait. Under a self-admitting queue (one that tests the combined revision with fail-closed checks and admits a PR once it is ready) each worker marks its own reviewed PR ready and many PRs may queue at once; other gates integrate reviewed heads one at a time. It requires an enforced native or external queue with verified integration checks, or strict up-to-date required checks for direct merges. It honors human-only admission, holds dependent work, and reconciles ambiguous GitHub writes before retrying. Reports follow material events by default. Only epic mode evaluates parent gates. With `ultracode`, triage and the audit run as `Workflow` runs.
 
 ## ask-rulings
 

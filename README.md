@@ -249,6 +249,7 @@ What it does:
 - Runs `/pm-cr --fix --comment` on the PR, then commits and pushes the review fixes with `/cp`.
 - `--review-before-push` reviews fresh work locally and includes the fixes in the first commit. Existing PRs use the published review path.
 - Waits for the PR's checks and reports their state.
+- `--mark-ready` (worker mode) marks the reviewed PR ready itself when the repository's queue tests the combined revision and admits PRs once they are ready, unless only a human may admit it.
 
 Trigger phrases: `fix issue #N and review it`, `investigate and review`.
 
@@ -436,14 +437,15 @@ What it does:
 - Epic mode discovers sub-issues recursively plus task-list issues. Label mode freezes the issue list for the run and reuses it after interruption.
 - Read-only triage separates completed work, independent fixes, blockers and questions. Work that depends on a PR awaiting a ruling or human-only admission waits while independent fixes continue.
 - Each unblocked issue gets an isolated worktree and a `/pm-fix` worker, bounded by `--max-parallel`. Workers share a validation plan with the orchestrator and reuse equivalent passing results for the same checked inputs. A worker brief can select review before the first push.
-- Integration verifies the reviewed head and the combined revision tested by the repository's enforced native or external queue. It follows the repository's admission and update rules. Direct merges require strict up-to-date required checks.
+- Each dispatched issue is claimed with an `in-progress` label, and issues that an open PR already names are skipped. `--max-open` caps this run's unmerged PRs (default 4); new dispatch pauses while more than `--max-waiting` ready PRs wait to land (default 15). At the cap, workers fix conflicts and queue failures instead.
+- Under a self-admitting queue, which tests the combined revision with fail-closed checks and admits a PR once it is ready, each worker marks its reviewed PR ready itself and many PRs may queue at once. Otherwise integration verifies the reviewed head and the combined revision one PR at a time. It follows the repository's admission and update rules. Direct merges require strict up-to-date required checks.
 - Transient GitHub failures get bounded backoff; an ambiguous write is reconciled before retry.
 - Reports material changes by default. `--report-every` adds periodic updates at the requested interval.
 - Ends with a read-only audit and a linked report of verified merges, open blockers with next actions, and follow-up work. Only epic runs evaluate and close a parent.
 
 With `ultracode` in your message, triage and the audit run as multi-agent `Workflow` runs, and each `done` verdict gets a second agent that tries to refute it.
 
-Flags: `--label NAME` (instead of an epic), `ultracode`, `--max-parallel N`, `--report-every 1h`.
+Flags: `--label NAME` (instead of an epic), `ultracode`, `--max-parallel N`, `--max-open N`, `--max-waiting N`, `--report-every 1h`.
 
 Trigger phrases: `vibe an epic`, `vibe #N`, `drive epic #N to done`, `solve the epic`, `work through the epic's sub-issues`.
 
