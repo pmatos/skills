@@ -1,16 +1,21 @@
 ---
 name: vibe
 description: >-
-  Drive an epic or a batch of open issues with a given label to completion: triage, run /pm-fix in isolated worktrees, verify integration and merge serially. Use for "vibe an epic", "vibe #N", "fix every issue labelled X", or /vibe. For a single non-epic issue use pm-fix.
-argument-hint: "[epic-number|#N|url|--label NAME] [ultracode] [--max-parallel N] [--report-every 1h]"
+  Drive an epic or a batch of open issues with a given label to completion: triage, run /pm-fix in isolated worktrees, and land the reviewed PRs through the repository's queue. Use for "vibe an epic", "vibe #N", "fix every issue labelled X", or /vibe. For a single non-epic issue use pm-fix.
+argument-hint: "[epic-number|#N|url|--label NAME] [ultracode] [--max-parallel N] [--max-open N] [--max-waiting N] [--report-every 1h]"
 user-invocable: true
 ---
 
 # vibe — Drive an Epic or Label Batch to Done
 
-Fix independent issues in parallel. Only the orchestrator integrates PRs with
-the default branch. Invoking `/vibe` authorises merging verified PRs; state
-the repository, target branch and selected scope before dispatch.
+Fix independent issues in parallel and land them as fast as the repository's
+queue allows. Invoking `/vibe` authorises merging verified PRs; state the
+repository, target branch and selected scope before dispatch.
+
+Landing, not writing, is the bottleneck. A PR that waits goes stale and
+conflicts with the default branch, and each conflict costs another fix and
+review. So keep few PRs open, get each one into the queue as soon as its
+review is done, and fix conflicts before starting new work.
 
 ## Arguments
 
@@ -20,6 +25,11 @@ the repository, target branch and selected scope before dispatch.
 - `ultracode`: run triage and the close-out audit as `Workflow` runs (below).
 - `--max-parallel N`: the most fix agents at once. The default is the smaller of
   8 and half the cores (`nproc`).
+- `--max-open N`: the most PRs of this run that may be open and unmerged at
+  once (default 4). At the limit, dispatch no new issue; spend workers on
+  this run's conflicts and queue failures instead.
+- `--max-waiting N`: pause new dispatch while more than N ready PRs, from
+  any author, wait to land on the default branch (default 15).
 - `--report-every D`: opt in to periodic status reports at an interval such
   as `30m` or `1h`. Omit it or use `0` for material events only.
 
@@ -43,7 +53,11 @@ they wait on CI and react to it, which a Workflow script cannot do.
    ```
 
    The working tree must be clean. Identify the repository's admission and
-   integration gates using [the merge procedure](references/integration.md).
+   integration gates using [the merge procedure](references/integration.md),
+   once, and decide whether its queue is **self-admitting**: it tests the
+   combined revision with fail-closed required checks and admits a PR
+   when it is marked ready (for example Mergify with auto-queueing, or a
+   native queue with auto-merge). Record which PRs only a human may admit.
    Start a status schedule only if requested.
 2. **Select the issues.** For `--label`, paginate open issues (not PRs):
 
@@ -100,6 +114,17 @@ they wait on CI and react to it, which a Workflow script cannot do.
      Before dispatching work on an existing PR, confirm that edits can be
      published without triggering admission using the repository's merge
      procedure.
+   - **Respect the work-in-progress limit.** Before each dispatch count this
+     run's open, unmerged PRs; at `--max-open`, dispatch only conflict fixes
+     and queue-failure fixes. Also pause new dispatch while more than
+     `--max-waiting` ready PRs wait to land on the default branch.
+   - **Claim before you start.** Skip an issue that carries the
+     `in-progress` label, or that any open PR names, by a closing keyword or
+     `Part of #N` in its body or by `N` as a component of its branch name
+     (`issue-N`, `.../N-...`),
+     unless that PR or branch is this run's to resume. When you dispatch,
+     add `in-progress` to the issue (create the label if missing). Remove it
+     when the issue's PR merges or when the run parks the issue without a PR.
    - For new work only, fetch `origin` and use `git worktree add -b issue-<N>
      .claude/worktrees/vibe-<N> origin/<default>`. Record created paths for cleanup.
    - Give the worker the issue, triage evidence, worktree and repository gate
@@ -107,16 +132,28 @@ they wait on CI and react to it, which a Workflow script cannot do.
      the first push, also pass `--review-before-push`. Require the normal
      risk-based review and any deeper review the repository requires.
      Collect the PR, exact reviewed SHA and shared validation plan with
-     results, check links and remaining gates, or the blocker. Workers leave
-     readiness and admission to the orchestrator and stop pushing after
-     handoff.
-5. **Integrate one PR at a time.** Follow the repository's
-   [merge procedure](references/integration.md). Verify the reviewed PR head
-   and the required checks for the actual integration candidate. Confirm
-   `MERGED` via `gh pr view` and issue closure via `gh issue view`. A
-   still-open issue goes to audit. Release newly unblocked work. A failed
-   candidate stays open and independent candidates can proceed on a green
-   base.
+     results, check links and remaining gates, or the blocker. With a
+     self-admitting queue, tell the worker to mark its own PR ready
+     (`/pm-fix --mark-ready`) unless only a human may admit it; otherwise
+     the worker leaves readiness to the orchestrator. Either way the worker
+     stops pushing after handoff.
+5. **Integrate.** Follow the repository's
+   [merge procedure](references/integration.md).
+   - **Self-admitting queue:** do not serialise. Any number of this run's
+     PRs may sit in the queue at once; the queue orders them and tests each
+     on the combined revision. React to events instead of polling: a PR that
+     merged (confirm `MERGED` via `gh pr view` and issue closure via `gh issue
+     view`, then release newly unblocked work), a PR that the queue dropped
+     or that failed there (return it to a worker), and a PR that conflicts
+     with the default branch (dispatch a worker to resolve it under the
+     repository's procedure before any new issue).
+   - **Any other gate** (human-only admission, a queue the orchestrator
+     admits by hand, direct merges): integrate one PR at a time. Verify the
+     reviewed PR head and the required checks for the actual integration
+     candidate, and confirm `MERGED` and issue closure as above.
+
+   A still-open issue goes to audit. A failed candidate stays open and
+   independent candidates can proceed on a green base.
 6. **Close out** when no runnable work remains. Run a read-only audit agent
    that, for each selected issue, finds the merged PRs and states which issue
    criteria (and in epic mode, which epic gates) are met, with evidence. It recommends
@@ -167,3 +204,6 @@ the user the next run time and recreate the job before it expires.
   release step, to get a PR green. Ask the user.
 - An agent's report is a claim. Check merges and closures with `git` and `gh`
   before relaying them.
+- Never leave a reviewed PR as a draft only because the orchestrator is busy.
+  If this session stops, the PRs it reviewed must already be ready or
+  recorded as waiting for a human.

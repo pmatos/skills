@@ -1,7 +1,7 @@
 ---
 name: pm-fix
 description: This skill should be used when the user asks to "fix issue #N and review it", "investigate and review", "fix and review issue #N", or wants a GitHub issue taken to an open PR that has then been reviewed and fixed in one run. Also triggered by the /pm-fix command.
-argument-hint: "[issue-number] [--worker] [--review-before-push]"
+argument-hint: "[issue-number] [--worker] [--review-before-push] [--mark-ready]"
 user-invocable: true
 ---
 
@@ -51,9 +51,15 @@ Take a GitHub issue to a reviewed PR. Invoke `/investigate`, `/pm-cr` and
    start only after the orchestrator marks the PR ready or the queue admits
    it. Stay on the same in-progress checks across waits.
    Recheck the PR head before handing off results.
-5. Report the PR URL, reviewed head, check results and review findings fixed
-   or skipped. For a worker, return the validation plan and its evidence or
-   blocker. Leave readiness changes and queue admission to the orchestrator.
+5. With `--mark-ready` (worker mode, when the brief says the repository's
+   queue tests the combined revision and admits a PR once it is ready):
+   once the live head is the reviewed head and the PR's own pre-admission
+   checks passed, run `gh pr ready <PR>`, then push nothing more. Skip it for
+   a PR that the repository lets only a human admit, and say so. Without the
+   flag, leave readiness changes and queue admission to the orchestrator.
+6. Report the PR URL, reviewed head, check results, review findings fixed
+   or skipped, and whether the PR is now ready. For a worker, return the
+   validation plan and its evidence or blocker.
 
 A failed step stops the run. Report the step that failed and leave the branch
-as it is. A failing check is a result to report in step 5.
+as it is. A failing check is a result to report in step 6.
