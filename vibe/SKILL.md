@@ -119,12 +119,16 @@ they wait on CI and react to it, which a Workflow script cannot do.
      and queue-failure fixes. Also pause new dispatch while more than
      `--max-waiting` ready PRs wait to land on the default branch.
    - **Claim before you start.** Skip an issue that carries the
-     `in-progress` label, or that any open PR names, by a closing keyword or
+     `in-progress` label or another claim label that the repository's
+     instructions name, or that any open PR names, by a closing keyword or
      `Part of #N` in its body or by `N` as a component of its branch name
      (`issue-N`, `.../N-...`),
      unless that PR or branch is this run's to resume. When you dispatch,
-     add `in-progress` to the issue (create the label if missing). Remove it
-     when the issue's PR merges or when the run parks the issue without a PR.
+     add `in-progress` to the issue (create the label if missing) and take
+     off any ready-for-agent label the repository's instructions name, so
+     other agents that pick up such issues skip it. When the issue's PR
+     merges, take `in-progress` off; when the run parks the issue without a
+     PR, also put the ready-for-agent label back.
    - For new work only, fetch `origin` and use `git worktree add -b issue-<N>
      .claude/worktrees/vibe-<N> origin/<default>`. Record created paths for cleanup.
    - Give the worker the issue, triage evidence, worktree and repository gate
